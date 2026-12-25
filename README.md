@@ -98,12 +98,17 @@ npm install sqube-agent-guard
 
 Rust: clone and build from `rust/` ([rust/README.md](rust/README.md)).
 
+If your registry is missing a version, the [GitHub release](https://github.com/Sqube-Groups/sqube-agent-control/releases/tag/v1.1.0) also includes a Python wheel and npm tarball.
+
 ## Docker
+
+Build from the repository root to run locally without a GitHub Container Registry login.
 
 ```bash
 export SQUBE_API_KEY="$(openssl rand -hex 32)"
+docker build -t sqube-agent-control:local .
 docker run -d -p 127.0.0.1:8080:8080 -v sqube-data:/data \
-  -e SQUBE_API_KEY ghcr.io/sqube-groups/sqube-agent-control:latest
+  -e SQUBE_API_KEY sqube-agent-control:local
 
 # or, from a clone: control plane + demo agent
 docker compose --profile demo up --build
@@ -125,6 +130,8 @@ cd rust && cargo test
 ## Releasing
 
 Maintainers can push a version tag on `main` or add a `Sqube-Release: vX.Y.Z` trailer to a merge commit on `main`. The trailer requests a release after Python, Node, Rust and Docker CI pass. Both paths check the package versions and changelog before publishing. Tags must be new for each version.
+
+If only npm publishing failed, use a `Sqube-Npm-Retry: <sha256>` trailer on a main commit with the SHA-256 digest of the GitHub release tarball. This verifies and publishes the existing npm archive for the version in `nodejs/package.json` without moving its tag.
 
 ## Project layout
 

@@ -80,6 +80,7 @@ jobs:
           npm ci
           npm run build
           npm pack --pack-destination ../dist
+      - run: npm publish ./dist/*.tgz --dry-run --access public
       - uses: actions/upload-artifact@v4
         with:
           name: packages
@@ -114,7 +115,7 @@ jobs:
         with:
           node-version: "20"
           registry-url: "https://registry.npmjs.org"
-      - run: npm publish dist/*.tgz --access public
+      - run: npm publish ./dist/*.tgz --access public
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
