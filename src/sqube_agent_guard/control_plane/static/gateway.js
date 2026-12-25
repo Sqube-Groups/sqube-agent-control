@@ -30,13 +30,16 @@ function connection(a) {
 }
 
 async function renderGateway() {
+  const selected = new Map();
+  let scope;
   await mountList({
     id:"gateway", endpoint:"/api/v1/gateway", title:"MCP permissions", agents:true,
     subtitle:"Compare saved tool rules and manage access for each agent.",
     actions:'<button class="btn" id="connect">Connection</button><button class="btn btn-primary" id="add">+ Add agent</button>',
     placeholder:"Search agents or policies", empty:"No agents yet",
     status:[["active","Active key"],["unissued","No key"],["paused","Paused"],["inactive","Inactive"]],
-    columns:[["Agent",agentCell,true],["Environment",field("environment")],["Access",connection],
+    columns:[["Agent",(a,i,data)=>data.tools.length ?
+      `<div class="choose-agent"><input type="checkbox" data-choice="${i}" aria-label="Select ${escapeText(a.name)}"> ${agentCell(a)}</div>` : agentCell(a),true],["Environment",field("environment")],["Access",connection],
       ["Saved rule", a => {
         const decision = a.effective[comparedTool];
         return decision ? `<span class="badge badge-${decision.toLowerCase()}">${decisionLabels[decision]}</span>` : "—";
@@ -49,6 +52,12 @@ async function renderGateway() {
         return false;
       }
       data.items = data.agents;
+      const nextScope = JSON.stringify([data.catalog_version,list.query.q,list.query.environment,list.query.status]);
+      if (scope !== nextScope || data.agents.some(a => selected.has(a.agent_id) && selected.get(a.agent_id) !== a.snapshot)) {
+        if (selected.size) list.notice("Selection cleared because filters, tools or agent settings changed.");
+        selected.clear();
+      }
+      scope = nextScope;
       if (!tools.some(t => t.name === comparedTool)) comparedTool = tools[0]?.name;
       list.find(".extra").innerHTML = `<div class="comparison">
         <div class="actions">${tools.length ? `<label for="gw-compare">Compare tool</label>
@@ -57,7 +66,7 @@ async function renderGateway() {
         <small>${offline ? "Discovery failed. You can still pause or revoke access." :
           "Preview only. Live calls require an active key."}</small></div>`;
       const select = list.find("#gw-compare");
-      if (select) select.onchange = () => { comparedTool = select.value; list.redraw(); };
+      if (select) select.onchange = () => { comparedTool = select.value; selected.clear(); list.redraw(); };
       list.find("#add").onclick = () => addAgent(list);
       list.find("#connect").onclick = () => openPanel("Connect an agent",`
         <p>Use Streamable HTTP and send the agent’s key in the Authorization header.</p>
@@ -66,6 +75,7 @@ async function renderGateway() {
         <p>${mode==="demo" ? "Demo tools only simulate actions. No customer data changes." : "Only calls routed through this gateway are checked."}</p>`);
     },
     onDraw(list,data) {
+      if (data.tools.length) bindSelection(list,data,selected);
       if (data.mode==="demo" && !data.total && !list.find("[data-clear]")) {
         list.find(".empty").innerHTML = `<strong>Try two sample agents</strong>
           <p>Support asks for approval on refunds. Finance can issue them.<br>Both block deletion. No keys are issued.</p>
@@ -195,4 +205,101 @@ function displayKey(key) {
     } catch { secret.select(); e.target.textContent = "Press Ctrl/Cmd+C"; }
   };
   dialog.addEventListener("close",()=> { secret.value = ""; });
+}
+
+function bindSelection(list,data,selected) {
+  const extra = list.find(".extra");
+  extra.querySelector(".selection")?.remove();
+  const inputs = [...list.root.querySelectorAll("[data-choice]")];
+  if (!inputs.length) return;
+  const all = document.createElement("input");
+  all.type = "checkbox";
+  all.setAttribute("aria-label","Select this page");
+  list.find("thead th").prepend(all);
+  const bar = document.createElement("div");
+  bar.className = "selection";
+  bar.innerHTML = `<strong></strong><button class="btn" data-clear-selection>Clear</button>
+    <button class="btn btn-primary" data-batch>Change rule</button>`;
+  extra.append(bar);
+  const rows = data.items;
+  function sync() {
+    const visible = rows.filter(a => selected.has(a.agent_id)).length;
+    all.checked = visible === rows.length;
+    all.indeterminate = visible > 0 && !all.checked;
+    all.disabled = !all.checked && selected.size + rows.length - visible > 100;
+    inputs.forEach((input,i) => {
+      input.checked = selected.has(rows[i].agent_id);
+      input.disabled = selected.size >= 100 && !input.checked;
+    });
+    bar.hidden = !selected.size;
+    bar.querySelector("strong").textContent =
+      `${selected.size} selected · ${comparedTool}` + (selected.size === 100 ? " · Limit reached" : "");
+  }
+  function choose(a, checked) {
+    if (checked) selected.set(a.agent_id, a.snapshot);
+    else selected.delete(a.agent_id);
+  }
+  inputs.forEach((input,i)=> input.onchange = () => { choose(rows[i],input.checked); sync(); });
+  all.onchange = () => { rows.forEach(a=>choose(a,all.checked)); sync(); };
+  bar.querySelector("[data-clear-selection]").onclick = () => { selected.clear(); sync(); };
+  bar.querySelector("[data-batch]").onclick = () => {
+    if (!list.root.hasAttribute("aria-busy")) batchDialog(list,data,selected);
+  };
+  sync();
+}
+
+function batchDialog(list,data,selected) {
+  const request = {tool:comparedTool, catalog_version:data.catalog_version, snapshots:Object.fromEntries(selected)};
+  const panel = openPanel("Change one tool rule",`
+    <p>For ${selected.size} selected across all pages. Other tools, keys and policies stay unchanged.</p>
+    <form>
+      <label>New rule for <code>${escapeText(request.tool)}</code>
+        <select name="decision" required><option value="">Choose a rule</option>
+        ${options(Object.entries(decisionLabels),"")}</select></label>
+      <button class="btn btn-primary">Review changes</button>
+    </form><div data-review></div>`,true);
+  const form = panel.querySelector("form");
+  const review = panel.querySelector("[data-review]");
+  const select = form.elements.decision;
+  const send = commit => api("/api/v1/gateway/rules", {method:"POST",body:JSON.stringify({...request,commit})});
+  select.onchange = () => { review.replaceChildren(); };
+  form.onsubmit = async e => {
+    e.preventDefault();
+    review.replaceChildren();
+    request.decision = select.value;
+    select.disabled = e.submitter.disabled = true;
+    try {
+      const {changes} = await send(false);
+      const count = changes.filter(c => c.changed).length;
+      review.innerHTML = `<hr><h3>${count} of ${changes.length} rules will change</h3>
+        <p>Effective access includes policy restrictions. Saving closes pending reviews for changed agents.</p>
+        ${table(["Agent","Current rule","New rule","Effective"],changes.map(c=>[
+          `<strong>${escapeText(c.name)}</strong><small>${escapeText(c.agent_id)} · ${escapeText(c.environment || "—")}</small>`,
+          decisionLabels[c.before],decisionLabels[c.after],decisionLabels[c.effective]]))}
+        ${count ? `<button class="btn btn-primary" data-apply>Apply to ${count} agent${count===1?"":"s"}</button>`:""}`;
+      if (count) review.querySelector("[data-apply]").onclick = async event => {
+        event.target.disabled = select.disabled = form.querySelector("button").disabled = true;
+        panel.oncancel = e => e.preventDefault();
+        panel.querySelector(".icon-close").disabled = true;
+        try {
+          await send(true);
+          selected.clear();
+          panel.close();
+          list.notice(`Updated ${request.tool} for ${count} agent${count===1?"":"s"}.`);
+        } catch(err) {
+          panel.close();
+          selected.clear();
+          list.notice(err.message,true);
+        }
+        await list.reload();
+      };
+    } catch(err) {
+      panel.close();
+      selected.clear();
+      list.notice(err.message,true);
+      await list.reload();
+    } finally {
+      select.disabled = e.submitter.disabled = false;
+    }
+  };
 }

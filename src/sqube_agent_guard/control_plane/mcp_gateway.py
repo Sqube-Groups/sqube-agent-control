@@ -45,6 +45,15 @@ class Edit(BaseModel):
     catalog_version: str | None = None
 
 
+class BatchRule(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    snapshots: dict[str, str] = Field(min_length=1, max_length=100)
+    tool: str
+    decision: Decision
+    catalog_version: str
+    commit: bool = Field(default=False, strict=True)
+
+
 def _error(text: str) -> types.CallToolResult:
     return types.CallToolResult(isError=True, content=[types.TextContent(type="text", text=text)])
 
@@ -247,6 +256,7 @@ class Gateway:
                         "environment": a.environment,
                         "policy_id": a.policy_id,
                         "policy_version": a.policy_version,
+                        "snapshot": a.snapshot,
                         "has_key": bool(a.key_digest),
                         "paused": bool(a.paused),
                         "revision": a.revision or 0,
@@ -256,6 +266,38 @@ class Gateway:
                     for a in agents
                 ],
             }
+
+        async def checked_catalog(version: str | None):
+            try:
+                tools = await self.upstream.catalog()
+            except UpstreamError as exc:
+                raise HTTPException(503, detail=str(exc)) from exc
+            signatures = {n: fingerprint(t) for n, t in tools.items()}
+            if version != hash_payload(signatures):
+                raise HTTPException(409, detail="Tools changed. Reload permissions.")
+            return signatures
+
+        @app.post("/api/v1/gateway/rules")
+        async def batch_rule(body: BatchRule, request: Request, principal: RequireAdmin) -> dict:
+            require_csrf(request, principal)
+            signatures = await checked_catalog(body.catalog_version)
+            if body.tool not in signatures:
+                raise HTTPException(400, detail="Unknown MCP tool")
+            try:
+                changes = await anyio.to_thread.run_sync(
+                    self.access.batch_rule,
+                    principal,
+                    body.snapshots,
+                    body.tool,
+                    signatures[body.tool],
+                    body.decision,
+                    body.commit,
+                )
+            except StaleRevision as exc:
+                raise HTTPException(
+                    409, detail="Selection changed. Clear the selection and refresh."
+                ) from exc
+            return {"changes": changes, "committed": body.commit}
 
         @app.post("/api/v1/gateway/agents/{agent_id}")
         async def edit(
@@ -269,14 +311,8 @@ class Gateway:
             response.headers["Cache-Control"] = "no-store"
             grants = None
             if body.operation == "permissions":
-                try:
-                    tools = await self.upstream.catalog()
-                except UpstreamError as exc:
-                    raise HTTPException(503, detail=str(exc)) from exc
-                signatures = {n: fingerprint(t) for n, t in tools.items()}
-                if body.catalog_version != hash_payload(signatures):
-                    raise HTTPException(409, detail="Tools changed. Reload permissions.")
-                if body.permissions.keys() - tools.keys():
+                signatures = await checked_catalog(body.catalog_version)
+                if body.permissions.keys() - signatures.keys():
                     raise HTTPException(400, detail="Unknown MCP tool")
                 grants = {
                     n: {"decision": d.value, "fingerprint": signatures[n]}

@@ -6,7 +6,7 @@ import json
 import secrets
 import sqlite3
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Any
 
@@ -66,6 +66,10 @@ class AgentAccess:
         return hash_payload(
             [self.revision, self.environment, self.policy_id, self.policy_version, self.bundle_json]
         )
+
+    @property
+    def snapshot(self) -> str:
+        return hash_payload([self.agent_id, self.name, self.status, self.version])
 
     def configured(self, tool: str, fingerprint: str) -> Decision:
         grant = json.loads(self.permissions or "{}").get(tool)
@@ -161,31 +165,85 @@ class GatewayAccess:
 
         with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            if not db.execute("SELECT 1 FROM agents WHERE agent_id=?", (agent_id,)).fetchone():
-                raise LookupError("agent not found")
-            db.execute(
-                "INSERT OR IGNORE INTO mcp_access(scope,agent_id) VALUES (?,?)",
-                (self.scope, agent_id),
-            )
-            changed = db.execute(
-                f"UPDATE mcp_access SET {field}=?, revision=revision+1 "
-                "WHERE scope=? AND agent_id=? AND revision=?",
-                (value, self.scope, agent_id, revision),
-            )
-            if changed.rowcount != 1:
-                raise StaleRevision
-            db.execute(
-                "INSERT INTO audit_log (team_id,actor_user_id,actor_username,action,"
-                "resource_type,resource_id,details_json,created_at) VALUES (?,?,?,?,?,?,?,?)",
-                (
-                    actor.team_id,
-                    actor.user_id,
-                    actor.username,
-                    f"mcp.{operation}",
-                    "agent",
-                    agent_id,
-                    json.dumps({"revision": revision + 1, "grants": grants}),
-                    datetime.now(timezone.utc).isoformat(),
-                ),
-            )
+            self._write(db, agent_id, revision, actor, operation, field, value, grants)
         return key
+
+    def _write(self, db, agent_id, revision, actor, operation, field, value, grants):
+        if not db.execute("SELECT 1 FROM agents WHERE agent_id=?", (agent_id,)).fetchone():
+            raise LookupError("agent not found")
+        db.execute(
+            "INSERT OR IGNORE INTO mcp_access(scope,agent_id) VALUES (?,?)",
+            (self.scope, agent_id),
+        )
+        changed = db.execute(
+            f"UPDATE mcp_access SET {field}=?, revision=revision+1 "
+            "WHERE scope=? AND agent_id=? AND revision=?",
+            (value, self.scope, agent_id, revision),
+        )
+        if changed.rowcount != 1:
+            raise StaleRevision
+        db.execute(
+            "INSERT INTO audit_log (team_id,actor_user_id,actor_username,action,"
+            "resource_type,resource_id,details_json,created_at) VALUES (?,?,?,?,?,?,?,?)",
+            (
+                actor.team_id,
+                actor.user_id,
+                actor.username,
+                f"mcp.{operation}",
+                "agent",
+                agent_id,
+                json.dumps({"revision": revision + 1, "grants": grants}),
+                datetime.now(timezone.utc).isoformat(),
+            ),
+        )
+
+    def batch_rule(
+        self,
+        actor: Principal,
+        snapshots: dict[str, str],
+        tool: str,
+        signature: str,
+        decision: Decision,
+        commit: bool,
+    ) -> list[dict]:
+        """Preview or atomically change one tool, preserving all other stored grants."""
+        changes = []
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE" if commit else "BEGIN")
+            for agent_id, snapshot in snapshots.items():
+                row = db.execute(_SELECT + " WHERE a.agent_id=?", (self.scope, agent_id)).fetchone()
+                if not row:
+                    raise StaleRevision
+                agent = AgentAccess(**row)
+                if agent.snapshot != snapshot:
+                    raise StaleRevision
+                grants = json.loads(agent.permissions or "{}")
+                if decision == Decision.BLOCK:
+                    grants.pop(tool, None)
+                else:
+                    grants[tool] = {"decision": decision.value, "fingerprint": signature}
+                proposed = replace(agent, permissions=json.dumps(grants, sort_keys=True))
+                changed = agent.configured(tool, signature) != decision
+                changes.append(
+                    {
+                        "agent_id": agent_id,
+                        "name": agent.name,
+                        "environment": agent.environment,
+                        "before": agent.configured(tool, signature),
+                        "after": decision,
+                        "effective": proposed.effective(tool, signature),
+                        "changed": changed,
+                    }
+                )
+                if commit and changed:
+                    self._write(
+                        db,
+                        agent_id,
+                        agent.revision or 0,
+                        actor,
+                        "permissions",
+                        "permissions",
+                        proposed.permissions,
+                        grants,
+                    )
+        return changes

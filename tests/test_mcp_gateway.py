@@ -312,3 +312,47 @@ def test_gateway_filters_access_before_paging(client):
     assert client.get("/api/v1/gateway?status=active").json()["total"] == 0
     assert client.get("/api/v1/gateway?status=paused").json()["total"] == 1
     assert client.get("/api/v1/gateway?page_size=1000").status_code == 422
+
+
+def test_batch_review_and_atomic_write(client):
+    c = client
+    edit(c, "support", "permissions", permissions={"read_customer": "ALLOW"})
+    data = matrix(c)
+    states = {a["agent_id"]: a["snapshot"] for a in data["agents"]}
+    body = {
+        "snapshots": states,
+        "catalog_version": data["catalog_version"],
+        "tool": "issue_refund",
+        "decision": "REQUIRE_APPROVAL",
+    }
+    path = "/api/v1/gateway/rules"
+
+    def send(**overrides):
+        return c.post(path, json={**body, **overrides})
+
+    assert send(snapshots={}).status_code == 422
+    assert send(snapshots={str(i): "x" for i in range(101)}).status_code == 422
+    assert send(commit="false").status_code == 422
+    assert send(tool="unknown").status_code == 400
+    assert send(catalog_version="outdated", commit=True).status_code == 409
+    assert c.post(path, json=body, headers={"X-Sqube-CSRF-Token": "invalid"}).status_code == 403
+    preview = send().json()
+    assert not preview["committed"] and len(preview["changes"]) == 2
+    assert all(
+        r["before"] == "BLOCK" and r["effective"] == "REQUIRE_APPROVAL" for r in preview["changes"]
+    )
+    assert matrix(c) == data
+    # Change the second agent after preview. Neither the first write nor its audit should survive.
+    edit(c, "support", "pause")
+    audit = c.get("/api/v1/dashboard/audit?q=mcp.permissions").json()["total"]
+    assert send(commit=True).status_code == 409
+    assert c.get("/api/v1/dashboard/audit?q=mcp.permissions").json()["total"] == audit
+    assert all(a["permissions"]["issue_refund"] == "BLOCK" for a in matrix(c)["agents"])
+    body["snapshots"] = {a["agent_id"]: a["snapshot"] for a in matrix(c)["agents"]}
+    assert send(commit=True).json()["committed"]
+    agents = matrix(c)["agents"]
+    assert all(a["permissions"]["issue_refund"] == "REQUIRE_APPROVAL" for a in agents)
+    assert agents[1]["paused"] and agents[1]["permissions"]["read_customer"] == "ALLOW"
+    assert agents[0]["permissions"]["read_customer"] == "BLOCK"
+    assert c.get("/api/v1/dashboard/audit?q=mcp.permissions").json()["total"] == audit + 2
+    assert send(commit=True).status_code == 409

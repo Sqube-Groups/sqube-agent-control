@@ -9,7 +9,7 @@ Give each AI agent its own tool permissions. For the same refund request, Suppor
 | Local SDK checks, policy testing, approvals and ledger | Yes | Yes |
 | Docker dashboard and event ingestion | Yes | Yes |
 | Central MCP checks using a separate key per agent | No | Opt in |
-| Compare rules, copy a draft, pause access and rotate keys | No | Yes |
+| Compare rules, edit up to 100 agents at once, pause access and rotate keys | No | Yes |
 | Search, pagination, saved table views and team role editor | No | Yes |
 
 The preview keeps existing SDK checks in place. The new Python server can enforce permissions on MCP calls from multiple frameworks. Node.js and Rust stay at their existing versions. Keep direct service credentials away from agents that must go through Sqube.

@@ -51,6 +51,14 @@ The comparison never executes a tool. The built-in tools simulate results withou
 
 The dashboard reads `/api/v1/dashboard/agents`, `/api/v1/dashboard/executions`, `/api/v1/dashboard/approvals`, `/api/v1/dashboard/policies`, `/api/v1/dashboard/audit` and `/api/v1/dashboard/teams/{team_id}/members`. Audit and membership require an administrator. For example, `?page=2&page_size=25&q=support&sort=reverse` returns a page with `items`, `page`, `page_size` and `total`. The administrator-only `/api/v1/gateway` uses the same paging options and returns `agents` alongside the tool catalog. Legacy list endpoints keep their existing response format.
 
+### Change one rule for multiple agents
+
+For example, to require human approval for refunds across production, open **MCP permissions**, choose `issue_refund` and filter to the production environment. Select up to 100 agents, then choose **Change rule → Ask for approval → Review changes**.
+
+The header checkbox selects only the current page. Individual selections carry across pages. Changing the search, environment, status or compared tool clears the selection. The review lists each agent’s current rule, proposed rule and effective decision after policy restrictions. Paused agents stay paused. Keys, other tool rules and attached policies stay untouched.
+
+Select **Apply** to save all changes together. If permissions or the tool catalog changed during review, refresh and repeat the selection. A failed validation writes no rules or audit entries. A successful update records an audit entry and closes outstanding reviews for each changed agent. Unchanged agents keep their pending reviews.
+
 ## Use two different frameworks
 
 The [OpenAI Agents SDK supports MCP filters](https://openai.github.io/openai-agents-python/mcp/) and [LangGraph supports interrupting a workflow for review](https://docs.langchain.com/oss/python/langgraph/interrupts). Keep those application-specific checks. Sqube adds a shared decision point at the tool boundary for applications that use different frameworks.

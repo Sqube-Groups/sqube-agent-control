@@ -209,3 +209,23 @@ form .btn,.btn-block { width:100%; }
   .results td:has(.identity):before,.results td[data-label=""]:before { display:none; }
   .results td[data-label=""] .btn { width:100%; }
 }
+.choose-agent,.selection:not([hidden]) { display:flex; align-items:center; gap:12px; }
+.collection input[type=checkbox] {
+  appearance:auto; accent-color:var(--accent); min-height:0; width:16px; height:16px;
+  padding:0; margin:0; vertical-align:middle; flex-shrink:0; cursor:pointer;
+}
+.collection th input[type=checkbox] { margin-right:12px; }
+.selection {
+  margin:0 0 14px; padding:10px 14px; border-radius:9px; background:var(--tint);
+  flex-wrap:wrap; color:var(--accent); font-size:13px; overflow-wrap:anywhere;
+}
+.selection strong { margin-right:auto; }
+[data-review] .table-wrap { max-height:40vh; margin:0 0 20px; }
+[data-review] :is(th,td) { padding:9px; font-size:12px; }
+[data-review] th { position:sticky; top:0; }
+@media(max-width:620px) {
+  .results td:has(.choose-agent):before { display:none; }
+  .results thead:has(input[type=checkbox]) { display:block; position:static; width:auto; height:auto; clip-path:none; }
+  .results thead:has(input[type=checkbox]) th { display:none; }
+  .results thead:has(input[type=checkbox]) th:first-child { display:block; padding:0; border:none; }
+}

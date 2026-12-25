@@ -3,7 +3,7 @@
 ## 1.2.0a1 (source preview)
 
 - Keep the v1.1 SDK and add an optional MCP tool gateway to the Python server and Docker image. Separate agent keys, tool discovery, direct calls, human review, key rotation and revocation share the same rules.
-- Compare rules across agents, edit one agent at a time and copy another agent’s effective rules into an unsaved draft.
+- Compare rules across agents, edit one agent at a time and copy another agent’s effective rules into an unsaved draft. Preview and apply a tool rule across up to 100 selected agents in one transaction.
 - Search, filter and page through agents, permissions, execution history, reviews, policy versions, team members and audit entries. Choose visible columns, row density and page size for each list.
 - Manage teams and dashboard roles through the browser. Teams share one installation’s data.
 - Run simulated tools and try the OpenAI Agents SDK and LangGraph examples. See the [gateway guide](website/docs/mcp-gateway.md).
