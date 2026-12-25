@@ -1,26 +1,37 @@
 # Sqube Agent Control
 
-> Open-source execution authorization infrastructure for AI agents.
+Decide which tools an AI agent can run. Share a JSON policy between Python and Node.js, require human approval for selected actions, and inspect the outcome in a local SQLite ledger.
 
-Wrap consequential actions, evaluate deterministic policy (`ALLOW` / `BLOCK` / `REQUIRE_APPROVAL`), optional human approval, and record tamper-evident execution events. **v1.0** adds policy bundles, simulation/explain, hash-chained events (Python + Node), optional OpenTelemetry, a local **control plane** (API + dashboard), and remote event ingestion.
+Sqube checks calls routed through the SDK. Keep service permissions and host controls in place for code that can bypass the wrapper.
 
-SDK wrapping is bypassable if application code skips the guard. This is **not** a replacement for IAM, API gateways, or host-level security.
+## Try a support agent policy
+
+The [example policy](examples/policies/support.json) lets a support agent read customer records, blocks restricted records and asks for approval before sending email in production. Unknown tools are blocked with `"default_decision": "BLOCK"`.
+
+Run these commands from a clone of this repository. The six [test cases](examples/policies/support.cases.json) run offline without sending email or touching a database.
+
+```bash
+python -m pip install -U sqube-agent-guard
+sqube-agent-guard policy test examples/policies/support.json examples/policies/support.cases.json
+```
+
+Use `--baseline old.json` to see which decisions changed and `--json` for CI. [Learn how to write and test a policy](website/docs/policies.md).
 
 ## Status
 
-**v1.0.5** on [`main`](https://github.com/Sqube-Groups/sqube-agent-control/tree/main) — Python is the reference SDK; Node and Rust implement the shared execution contract ([`tests/contract/`](tests/contract/)). See [CHANGELOG.md](CHANGELOG.md) and [V1_SYNC_SEMANTICS.md](tests/contract/V1_SYNC_SEMANTICS.md).
+**v1.1.0** on [`main`](https://github.com/Sqube-Groups/sqube-agent-control/tree/main) — Python is the reference SDK; Node and Rust implement the shared execution contract ([`tests/contract/`](tests/contract/)). See [CHANGELOG.md](CHANGELOG.md) and [V1_SYNC_SEMANTICS.md](tests/contract/V1_SYNC_SEMANTICS.md).
 
 ## SDKs
 
 | Language | Package | Path |
 |----------|---------|------|
-| Python | [`sqube-agent-guard`](https://pypi.org/project/sqube-agent-guard/) **1.0.5** (PyPI) | `src/sqube_agent_guard/` |
-| Node.js | [`sqube-agent-guard`](https://www.npmjs.com/package/sqube-agent-guard) **1.0.5** (npm) | [`nodejs/`](nodejs/) |
+| Python | [`sqube-agent-guard`](https://pypi.org/project/sqube-agent-guard/) **1.1.0** (PyPI) | `src/sqube_agent_guard/` |
+| Node.js | [`sqube-agent-guard`](https://www.npmjs.com/package/sqube-agent-guard) **1.1.0** (npm) | [`nodejs/`](nodejs/) |
 | Rust | build from repo (not on crates.io yet) | [`rust/`](rust/) |
 
 **Docs:** [sqube-groups.github.io/sqube-agent-control/docs/intro](https://sqube-groups.github.io/sqube-agent-control/docs/intro)
 
-**Control plane:** `pip install "sqube-agent-guard[control-plane]"` then `sqube-agent-guard serve` — first visit `/setup` to create an admin account. See [control plane](website/docs/control-plane.md) and [event ingestion](website/docs/event-ingestion.md).
+**Control plane:** `pip install "sqube-agent-guard[control-plane]"` then `sqube-agent-guard serve`, or run it in Docker (below) — first visit `/setup` to create an admin account. See [control plane](website/docs/control-plane.md) and [event ingestion](website/docs/event-ingestion.md).
 
 ## Quick start (Python)
 
@@ -87,6 +98,19 @@ npm install sqube-agent-guard
 
 Rust: clone and build from `rust/` ([rust/README.md](rust/README.md)).
 
+## Docker
+
+```bash
+export SQUBE_API_KEY="$(openssl rand -hex 32)"
+docker run -d -p 127.0.0.1:8080:8080 -v sqube-data:/data \
+  -e SQUBE_API_KEY ghcr.io/sqube-groups/sqube-agent-control:latest
+
+# or, from a clone: control plane + demo agent
+docker compose --profile demo up --build
+```
+
+See [Docker](website/docs/docker.md).
+
 ## Development
 
 ```bash
@@ -97,6 +121,10 @@ cd nodejs && npm ci && npm test
 
 cd rust && cargo test
 ```
+
+## Releasing
+
+Maintainers can push a version tag on `main` or add a `Sqube-Release: vX.Y.Z` trailer to a merge commit on `main`. The trailer requests a release after Python, Node, Rust and Docker CI pass. Both paths check the package versions and changelog before publishing. Tags must be new for each version.
 
 ## Project layout
 

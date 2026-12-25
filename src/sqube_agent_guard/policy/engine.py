@@ -59,6 +59,11 @@ def _merge_decisions(decisions: list[Decision]) -> Decision:
 class RulePolicy:
     metadata: PolicyMetadata
     rules: list[tuple[str, Condition, Decision]]
+    default_decision: Decision = Decision.ALLOW
+    _bundle_hash: str | None = field(default=None, repr=False)
+
+    def __post_init__(self) -> None:
+        self.default_decision = Decision(self.default_decision)
 
     def evaluate(self, ctx: ExecutionContext) -> PolicyEvaluation:
         matched: list[str] = []
@@ -70,14 +75,17 @@ class RulePolicy:
                 decisions.append(decision)
             else:
                 failed.append(name)
-        final = _merge_decisions(decisions) if decisions else Decision.ALLOW
+        final = _merge_decisions(decisions) if decisions else self.default_decision
         reason = f"{len(matched)} matched, {len(failed)} not matched"
+        if not matched:
+            reason += f"; default_decision={final.value}"
         return PolicyEvaluation(
             decision=final,
             policy_id=self.metadata.policy_id,
             policy_version=self.metadata.version,
-            policy_hash=_policy_hash(
-                self.metadata, "|".join(name for name, _, _ in self.rules)
+            policy_hash=self._bundle_hash or _policy_hash(
+                self.metadata,
+                stable_json_dumps([self.default_decision, [(n, d) for n, _, d in self.rules]]),
             ),
             reason=reason,
             matched_rules=matched,

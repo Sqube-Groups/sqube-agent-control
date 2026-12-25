@@ -6,18 +6,41 @@ import argparse
 import json
 import sys
 from datetime import datetime, timezone
+from pathlib import Path
+
+from sqube_agent_guard.execution.engine import ExecutionEngine, _new_execution_id, context_from_wrap
+from sqube_agent_guard.guard import _as_policy
+from sqube_agent_guard.approval.models import ApprovalRequestStatus
+from sqube_agent_guard.ledger.store import SQLiteExecutionStore
+from sqube_agent_guard.policy.bundle import load_policy_bundle, validate_policy_bundle
+from sqube_agent_guard.policy.testing import run_policy_cases
 
 
 def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
-from sqube_agent_guard.execution.context import ExecutionContext
-from sqube_agent_guard.execution.engine import ExecutionEngine, _new_execution_id, context_from_wrap
-from sqube_agent_guard.guard import ExecutionGuard, _as_policy
-from sqube_agent_guard.approval.models import ApprovalRequestStatus
-from sqube_agent_guard.ledger.store import SQLiteExecutionStore
-from sqube_agent_guard.models import ActionStatus
-from sqube_agent_guard.policy.bundle import load_policy_bundle, validate_policy_bundle
+
+def _policy_test(args: argparse.Namespace) -> None:
+    policy = load_policy_bundle(args.path)
+    baseline = load_policy_bundle(args.baseline) if args.baseline else None
+    cases = json.loads(Path(args.cases).read_text(encoding="utf-8"))
+    results = run_policy_cases(policy, cases, baseline=baseline)
+    failed = sum(not row["passed"] for row in results)
+    if args.json:
+        print(json.dumps({"total": len(results), "failed": failed, "results": results}, indent=2))
+    else:
+        for row in results:
+            status = "PASS" if row["passed"] else "FAIL"
+            rules = ", ".join(row["matched_rules"]) or "default_decision"
+            detail = f"{row['actual']} ({rules})"
+            if not row["passed"]:
+                detail += f" expected {row['expected']}"
+            if baseline and row["baseline"] != row["actual"]:
+                detail += f" [was {row['baseline']}]"
+            print(f"{status}  {row['name']}: {detail}")
+        print(f"{len(results) - failed}/{len(results)} passed")
+    if failed:
+        sys.exit(1)
 
 
 def main() -> None:
@@ -66,6 +89,12 @@ def main() -> None:
     pol_sim.add_argument("--resource", default=None)
     pol_sim.add_argument("--environment", default=None)
 
+    pol_test = pol_sub.add_parser("test", help="Check a bundle against expected decisions")
+    pol_test.add_argument("path", help="Policy bundle to test")
+    pol_test.add_argument("cases", help="JSON array of cases with action and expect")
+    pol_test.add_argument("--baseline", help="Also report decisions from a previous bundle")
+    pol_test.add_argument("--json", action="store_true", help="Print machine-readable results")
+
     appr = sub.add_parser("approvals", help="Approval queue inspection")
     appr_sub = appr.add_subparsers(dest="approvals_cmd")
     appr_pending = appr_sub.add_parser("pending", help="List pending approval requests")
@@ -102,7 +131,8 @@ def main() -> None:
         _legacy_list(args)
         return
 
-    store = SQLiteExecutionStore(args.ledger)
+    if args.command in {"executions", "execution", "ledger", "cancel", "approvals"}:
+        store = SQLiteExecutionStore(args.ledger)
 
     if args.command == "executions":
         rows = store.list_executions(args.limit)
@@ -114,8 +144,6 @@ def main() -> None:
         return
 
     if args.command == "cancel":
-        from sqube_agent_guard.execution.engine import ExecutionEngine
-
         ExecutionEngine(store=store).cancel_execution(
             args.execution_id, reason=args.reason
         )
@@ -176,39 +204,24 @@ def main() -> None:
         print("OK")
         return
 
-    if args.command == "policy" and args.policy_cmd == "simulate":
-        policy = load_policy_bundle(args.path)
-        ctx = context_from_wrap(
-            execution_id=_new_execution_id(),
-            agent_id=args.agent,
-            action=args.action,
-            resource=args.resource,
-            parameters={},
-            environment=args.environment,
-        )
-        result = policy.evaluate(ctx)
-        print(f"Decision: {result.decision.value}")
-        print(f"Policy: {result.policy_id} (v{result.policy_version})")
-        print(f"Reason: {result.reason}")
+    if args.command == "policy" and args.policy_cmd == "test":
+        try:
+            _policy_test(args)
+        except (OSError, ValueError, ImportError) as exc:
+            parser.error(str(exc))
         return
 
     if args.command == "authorize":
-        raw = sys.stdin.read()
-        if not raw.strip():
-            print("Expected JSON on stdin.", file=sys.stderr)
-            sys.exit(1)
-        body = json.loads(raw)
-        if args.policy_bundle:
-            policy = load_policy_bundle(args.policy_bundle)
-        else:
-            policy = _as_policy(None)
         from sqube_agent_guard.http.authorize import authorize_request
 
         try:
+            body = json.load(sys.stdin)
+            if not isinstance(body, dict):
+                raise ValueError("expected a JSON object on stdin")
+            policy = load_policy_bundle(args.policy_bundle) if args.policy_bundle else _as_policy(None)
             out = authorize_request(policy, body)
-        except (ValueError, json.JSONDecodeError) as exc:
-            print(str(exc), file=sys.stderr)
-            sys.exit(1)
+        except (OSError, ValueError, ImportError) as exc:
+            parser.error(str(exc))
         print(json.dumps(out, indent=2))
         return
 
@@ -228,8 +241,13 @@ def main() -> None:
         uvicorn.run(app, host=args.host, port=args.port, log_level="info")
         return
 
-    if args.command in ("simulate", "explain"):
-        guard = ExecutionGuard(ledger_path=args.ledger)
+    if args.command in ("simulate", "explain") or (
+        args.command == "policy" and args.policy_cmd == "simulate"
+    ):
+        try:
+            policy = load_policy_bundle(args.path) if args.command == "policy" else _as_policy(None)
+        except (OSError, ValueError, ImportError) as exc:
+            parser.error(str(exc))
         ctx = context_from_wrap(
             execution_id=_new_execution_id(),
             agent_id=args.agent,
@@ -238,7 +256,7 @@ def main() -> None:
             parameters={},
             environment=args.environment,
         )
-        result = guard.explain(ctx) if args.command == "explain" else guard.simulate(ctx)
+        result = policy.explain(ctx) if args.command == "explain" else policy.evaluate(ctx)
         print(f"Decision: {result.decision.value}")
         print(f"Policy: {result.policy_id} (v{result.policy_version})")
         print(f"Reason: {result.reason}")

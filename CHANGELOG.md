@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.1.0
+
+### Test agent permissions before rollout
+
+- Python and Node.js support `default_decision` in policy bundles. Choose `BLOCK` to allow only named actions or `REQUIRE_APPROVAL` to review unknown tools. Omitting it preserves the `ALLOW` fallback.
+- Run `sqube-agent-guard policy test support.json support.cases.json` with the [support agent example](https://github.com/Sqube-Groups/sqube-agent-control/tree/v1.1.0/examples/policies). Add `--baseline old.json` to highlight changes or `--json` for CI. Policy checks and `authorize` work without a ledger.
+- Node now forwards the environment to policy checks and supports Python's trailing `/*` resource pattern. Python bundle hashes include the full parsed policy.
+- Upgrade both runtimes before relying on the fallback. Both loaders reject invalid decisions, unknown top-level fields and malformed conditions. Move custom bundle annotations into `metadata`.
+
+### Installation and deployment
+
+- **Fix:** the PyPI wheel for 1.0.x contained no Python modules (hatch `packages` path missed `src/`), so `pip install sqube-agent-guard` installed nothing importable. The wheel now ships the full package and dashboard assets.
+- **Docker:** control plane image (`ghcr.io/sqube-groups/sqube-agent-control`), non-root with health check; `docker-compose.yml` with an optional demo agent (`--profile demo`).
+- CI builds and installs the wheel in a clean venv, and builds and smoke-tests the Docker image. Release publishes multi-arch images to GHCR.
+
 ## 1.0.5
 
 - npm: shorter `description` and README lead (no duplicate title/table above the fold).
@@ -20,9 +35,9 @@
 
 - Registry metadata refresh (npm README/keywords); republish requires new semver because 1.0.0 is immutable on npm/PyPI.
 
-## 1.0.0 (unreleased)
+## 1.0.0
 
-### Release hardening (in progress on `feat/v1.0-core`)
+### Release hardening
 
 - Explicit execution state machine with illegal-transition tests
 - Deferred approvals (`approval_mode="deferred"`) with durable `approval_requests`

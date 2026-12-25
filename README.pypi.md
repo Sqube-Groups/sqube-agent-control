@@ -38,6 +38,16 @@ def send_email():
 send_email()
 ```
 
+## Test a policy before rollout
+
+Use `"default_decision": "BLOCK"` in a JSON bundle to deny actions that match no rule. Download the [support policy and its six scenarios](https://github.com/Sqube-Groups/sqube-agent-control/tree/v1.1.0/examples/policies) into one directory and run the following command there.
+
+```bash
+sqube-agent-guard policy test support.json support.cases.json
+```
+
+Add `--baseline previous.json` to compare decisions or `--json` for a CI report. The command runs offline and exits with code 1 if any expected decision differs.
+
 ## Control plane (optional)
 
 ```bash
