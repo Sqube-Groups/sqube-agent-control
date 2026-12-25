@@ -141,7 +141,7 @@ class SQLiteExecutionStore:
         parent = Path(path).parent
         if str(parent) not in ("", "."):
             parent.mkdir(parents=True, exist_ok=True)
-        self._conn = sqlite3.connect(path, check_same_thread=False)
+        self._conn = sqlite3.connect(path, check_same_thread=False, cached_statements=0)
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.executescript(_SCHEMA)
@@ -402,6 +402,11 @@ class SQLiteExecutionStore:
         ).fetchone()
         return self._row_to_approval(row) if row else None
 
+    def pending_approval_count(self) -> int:
+        return self._conn.execute(
+            "SELECT COUNT(*) FROM approval_requests WHERE status='PENDING'"
+        ).fetchone()[0]
+
     def list_approval_requests(
         self, *, status: str | None = None, limit: int = 50
     ) -> list[ApprovalRecord]:
@@ -473,7 +478,7 @@ class SQLiteExecutionStore:
             self._conn.commit()
             return row["execution_id"]
         except Exception:
-            self._conn.execute("ROLLBACK")
+            self._conn.rollback()
             raise
 
     def deny_approval(
@@ -513,7 +518,7 @@ class SQLiteExecutionStore:
             self._conn.commit()
             return row["execution_id"]
         except Exception:
-            self._conn.execute("ROLLBACK")
+            self._conn.rollback()
             raise
 
     def consume_approval_for_execution(
@@ -550,7 +555,7 @@ class SQLiteExecutionStore:
             )
             self._conn.commit()
         except Exception:
-            self._conn.execute("ROLLBACK")
+            self._conn.rollback()
             raise
 
     def _transition_execution_in_tx(

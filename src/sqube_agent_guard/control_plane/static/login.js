@@ -12,12 +12,13 @@ async function loadSso() {
   const providers = cfg.sso_providers || [];
   if (!providers.length) return;
   ssoSection.classList.remove("hidden");
-  ssoButtons.innerHTML = providers
-    .map(
-      (p) =>
-        `<a class="btn btn-block sso-btn" href="/api/v1/auth/sso/${p.provider_id}/start">${p.display_name}</a>`
-    )
-    .join("");
+  for (const provider of providers) {
+    const link = document.createElement("a");
+    link.className = "btn btn-block sso-btn";
+    link.href = "/api/v1/auth/sso/" + encodeURIComponent(provider.provider_id) + "/start";
+    link.textContent = provider.display_name;
+    ssoButtons.append(link);
+  }
 }
 
 form.addEventListener("submit", async (e) => {

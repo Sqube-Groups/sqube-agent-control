@@ -16,6 +16,8 @@ v1.0 covers deterministic policy, approvals, tamper-evident ledgers, optional Op
 
 **v1.1.0** — Python is the reference SDK; Node and Rust share the synchronous execution contract (`tests/contract/`). SDK-level control is bypassable if application code skips the guard.
 
+**v1.2.0a1 source preview** keeps v1.1 SDK behavior and adds an optional [MCP gateway](./mcp-gateway.md). Give each agent a key, manage tool permissions and require approvals across different frameworks. Use the preview source for these features. The commands below install the stable SDKs.
+
 ## Install
 
 ```bash

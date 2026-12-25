@@ -8,10 +8,16 @@
 services:
   control-plane:
     build: .
-    image: ghcr.io/sqube-groups/sqube-agent-control:latest
+    image: sqube-agent-control:1.2.0a1
     ports:
       - "127.0.0.1:8080:8080"
     environment:
+      # Choose demo tools or one operator-configured Streamable HTTP server.
+      SQUBE_MCP_DEMO: ${SQUBE_MCP_DEMO:-0}
+      SQUBE_MCP_UPSTREAM_URL: ${SQUBE_MCP_UPSTREAM_URL:-}
+      SQUBE_MCP_UPSTREAM_TOKEN: ${SQUBE_MCP_UPSTREAM_TOKEN:-}
+      SQUBE_MCP_APPROVAL_SECONDS: ${SQUBE_MCP_APPROVAL_SECONDS:-45}
+      SQUBE_MCP_REVIEW_FIELDS: ${SQUBE_MCP_REVIEW_FIELDS:-}
       # Set a key before starting the demo or connecting agents.
       SQUBE_API_KEY: ${SQUBE_API_KEY:-}
       # Set to 1 when serving over HTTPS behind a reverse proxy.
@@ -24,7 +30,7 @@ services:
 
   demo-agent:
     profiles: ["demo"]
-    image: ghcr.io/sqube-groups/sqube-agent-control:latest
+    image: sqube-agent-control:1.2.0a1
     depends_on:
       control-plane:
         condition: service_healthy

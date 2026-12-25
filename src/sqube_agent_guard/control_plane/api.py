@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
@@ -20,6 +21,7 @@ from sqube_agent_guard.control_plane.access import (
     require_principal,
 )
 from sqube_agent_guard.control_plane.cookies import SESSION_COOKIE, clear_session_cookie, set_session_cookie
+from sqube_agent_guard.control_plane.dashboard import PageQuery, dashboard_page
 from sqube_agent_guard.control_plane.identity import IdentityStore
 from sqube_agent_guard.control_plane.models import AgentRegistration, PolicyRegistration
 from sqube_agent_guard.control_plane.rbac import Role, role_name
@@ -29,6 +31,7 @@ from sqube_agent_guard.control_plane.sso_oidc import (
     oidc_exchange_code,
 )
 from sqube_agent_guard.control_plane.store import ControlPlaneStore
+from sqube_agent_guard.exceptions import SqubeApprovalError
 
 
 class AgentBody(BaseModel):
@@ -103,7 +106,26 @@ class AgentPolicyBody(BaseModel):
 
 
 def create_app(store: ControlPlaneStore) -> FastAPI:
-    app = FastAPI(title="Sqube Control Plane", version=__version__)
+    upstream = os.getenv("SQUBE_MCP_UPSTREAM_URL", "").strip()
+    demo = os.getenv("SQUBE_MCP_DEMO") == "1"
+    gateway = None
+    if demo and upstream:
+        raise ValueError("Choose SQUBE_MCP_DEMO or SQUBE_MCP_UPSTREAM_URL, not both")
+    if demo or upstream:
+        try:
+            from sqube_agent_guard.control_plane.mcp_gateway import Gateway
+        except ImportError as exc:
+            raise RuntimeError("Install sqube-agent-guard[gateway] to enable MCP") from exc
+        gateway = Gateway(store, upstream)
+    app = FastAPI(title="Sqube Control Plane", version=__version__,
+                  lifespan=gateway.lifespan if gateway else None)
+    if gateway:
+        gateway.install(app)
+    else:
+        @app.get("/api/v1/gateway")
+        def gateway_disabled(principal: RequireAdmin) -> dict:
+            return {"mode": "disabled"}
+
     app.state.control_plane_store = store
     app.state.oidc_states: dict[str, str] = {}
 
@@ -282,27 +304,52 @@ def create_app(store: ControlPlaneStore) -> FastAPI:
             },
         )
 
+    @app.get("/api/v1/dashboard/{collection}")
+    def dashboard(
+        collection: Literal["agents", "policies", "executions", "approvals", "audit"],
+        principal: RequireViewer,
+        query: Annotated[PageQuery, Depends()],
+    ) -> dict:
+        if collection == "audit" and not principal.has_role(Role.ADMINISTRATOR):
+            raise HTTPException(403, detail="Administrator access required")
+        result = dashboard_page(store, collection, query)
+        if collection == "approvals" and gateway and principal.has_role(Role.OPERATOR):
+            for item in result["items"]:
+                item["review"] = gateway.previews.get(item["approval_id"])
+        return result
+
+    @app.get("/api/v1/dashboard/teams/{team_id}/members")
+    def dashboard_members(
+        team_id: str, principal: RequireAdmin, query: Annotated[PageQuery, Depends()]
+    ) -> dict:
+        return dashboard_page(store, "members", query, (team_id,))
+
     @app.get("/api/v1/overview")
     def overview(principal: RequireViewer) -> dict[str, Any]:
         return store.overview()
 
     @app.post("/api/v1/agents")
-    def register_agent(body: AgentBody, principal: RequireAdmin, request: Request) -> dict[str, Any]:
+    def register_agent(
+        body: AgentBody, principal: RequireAdmin, request: Request, create_only: bool = False,
+    ) -> dict[str, Any]:
         require_csrf(request, principal)
-        return store.register_agent(
-            AgentRegistration(
-                agent_id=body.agent_id,
-                name=body.name,
-                runtime=body.runtime,
-                version=body.version,
-                environment=body.environment,
-                status=body.status,
-                capabilities=body.capabilities,
-                policy_id=body.policy_id,
-                policy_version=body.policy_version,
-            ),
-            actor_username=principal.username,
+        agent = AgentRegistration(
+            agent_id=body.agent_id,
+            name=body.name,
+            runtime=body.runtime,
+            version=body.version,
+            environment=body.environment,
+            status=body.status,
+            capabilities=body.capabilities,
+            policy_id=body.policy_id,
+            policy_version=body.policy_version,
         )
+        try:
+            return store.register_agent(
+                agent, actor_username=principal.username, create_only=create_only
+            )
+        except FileExistsError as exc:
+            raise HTTPException(409, detail=str(exc)) from exc
 
     @app.patch("/api/v1/agents/{agent_id}/policy")
     def assign_policy(
@@ -395,6 +442,8 @@ def create_app(store: ControlPlaneStore) -> FastAPI:
                     "agent_id": ex.get("agent_id"),
                     "action": ex.get("action"),
                     "resource": ex.get("resource"),
+                    "review": (gateway.previews.get(item.approval_id)
+                               if gateway and principal.has_role(Role.OPERATOR) else None),
                 }
             )
         return out
@@ -411,7 +460,10 @@ def create_app(store: ControlPlaneStore) -> FastAPI:
 
         now = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
         decided_by = principal.username or "operator"
-        execution_id = store.ledger.grant_approval(approval_id, decided_by, now)
+        try:
+            execution_id = store.ledger.grant_approval(approval_id, decided_by, now)
+        except SqubeApprovalError as exc:
+            raise HTTPException(409, detail=exc.reason) from exc
         store.identity.audit(
             principal.team_id,
             principal.user_id,
@@ -436,7 +488,10 @@ def create_app(store: ControlPlaneStore) -> FastAPI:
         now = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
         decided_by = principal.username or "operator"
         reason = body.reason or "denied"
-        execution_id = store.ledger.deny_approval(approval_id, decided_by, reason, now)
+        try:
+            execution_id = store.ledger.deny_approval(approval_id, decided_by, reason, now)
+        except SqubeApprovalError as exc:
+            raise HTTPException(409, detail=exc.reason) from exc
         store.identity.audit(
             principal.team_id,
             principal.user_id,

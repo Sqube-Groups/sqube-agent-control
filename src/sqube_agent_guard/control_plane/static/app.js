@@ -41,23 +41,39 @@ function setLiveState(state) {
     state === "live" ? "Live" : state === "reconnecting" ? "Reconnecting" : "Offline";
 }
 
+function escapeText(value) {
+  return String(value ?? "").replace(/[&<>"']/g, c => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  })[c]);
+}
+
 function badge(text) {
   if (!text) return "";
-  const key = String(text).toLowerCase().replace(/\s+/g, "_");
-  return `<span class="badge badge-${key}">${text}</span>`;
+  const key = String(text).toLowerCase().replace(/[^a-z0-9_-]/g, "_");
+  return `<span class="badge badge-${key}">${escapeText(String(text).slice(0,1).toUpperCase() + String(text).slice(1).toLowerCase().replaceAll("_"," "))}</span>`;
+}
+
+// A reconnect can replay many events. Coalesce them into one dashboard request.
+let refreshTimer;
+function scheduleRefresh() {
+  if (refreshTimer) return;
+  refreshTimer = setTimeout(async () => {
+    refreshTimer = null;
+    if (eventSource) await refreshCurrentView();
+  }, 200);
 }
 
 function startEventStream() {
   if (eventSource) eventSource.close();
   eventSource = new EventSource("/api/v1/events/stream", { withCredentials: true });
-  setLiveState("live");
   eventSource.onopen = () => setLiveState("live");
   eventSource.onerror = () => {
     setLiveState("reconnecting");
+    if (!eventSource) return;
     eventSource.close();
-    setTimeout(startEventStream, 3000);
+    setTimeout(() => { if (eventSource) startEventStream(); }, 3000);
   };
-  eventSource.onmessage = () => refreshCurrentView();
+  eventSource.onmessage = scheduleRefresh;
   [
     "execution.created",
     "execution.updated",
@@ -69,12 +85,14 @@ function startEventStream() {
     "approval.denied",
     "agent.registered",
     "policy.changed",
-  ].forEach((t) => eventSource.addEventListener(t, () => refreshCurrentView()));
+  ].forEach((t) => eventSource.addEventListener(t, scheduleRefresh));
 }
 
 async function refreshCurrentView() {
+  // Live execution events must never replace a key or an unsaved permission edit.
+  if (currentView === "gateway" || currentView === "admin" || document.querySelector("dialog[open]")) return;
   try {
-    await views[currentView]();
+    if (activeList) await activeList.reload(); else await views[currentView]();
   } catch {
     /* ignore */
   }
@@ -91,7 +109,10 @@ async function api(path, options = {}) {
     window.location.href = "/login";
     throw new Error("unauthorized");
   }
-  if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(typeof body.detail === "string" ? body.detail : `Request failed (${res.status})`);
+  }
   if (res.status === 204) return null;
   return res.json();
 }
@@ -99,243 +120,145 @@ async function api(path, options = {}) {
 function table(headers, rows) {
   const head = headers.map((h) => `<th>${h}</th>`).join("");
   const body = rows
-    .map((r) => `<tr>${r.map((c) => `<td>${c ?? ""}</td>`).join("")}</tr>`)
+    .map((r) => `<tr>${r.map((c,i) => `<td data-label="${headers[i]}">${c ?? ""}</td>`).join("")}</tr>`)
     .join("");
   return `<div class="table-wrap"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
 }
 
+function timestamp(value) {
+  if (!value) return "—";
+  const d = new Date(value);
+  return isNaN(d) ? escapeText(value) : `<time title="${escapeText(value)}">${d.toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"})}</time>`;
+}
+const field = key => row => escapeText(row[key] || "—");
+const statusColumn = ["Status", row => badge(row.status)];
+const execLink = row => `<a href="#" title="${escapeText(row.execution_id)}" data-exec="${escapeText(row.execution_id)}">${escapeText(row.execution_id?.slice(0,16))}${row.execution_id?.length > 16 ? "…" : ""}</a>`;
+const agentCell = row => `<div class="identity"><span class="avatar">${escapeText(row.name.slice(0,1).toUpperCase())}</span>
+  <div><strong>${escapeText(row.name)}</strong><small>${escapeText(row.agent_id)}</small></div></div>`;
+const attached = a => escapeText(a.policy_id ? [a.policy_id,a.policy_version].filter(Boolean).join("@") : "—");
+
 async function renderOverview() {
   const data = await api("/api/v1/overview");
+  if (currentView !== "overview") return;
   const c = data.counts;
-  content.innerHTML = `
-    <h2>Overview</h2>
-    <div class="stat-grid">
-      <div class="stat-card"><div class="label">Agents</div><div class="value">${data.total_agents}</div></div>
-      <div class="stat-card"><div class="label">Executions (sample)</div><div class="value">${data.total_executions_sampled}</div></div>
-      <div class="stat-card"><div class="label">Succeeded</div><div class="value">${c.succeeded}</div></div>
-      <div class="stat-card"><div class="label">Pending approvals</div><div class="value">${c.pending_approvals}</div></div>
-      <div class="stat-card"><div class="label">Blocked</div><div class="value">${c.blocked_decisions}</div></div>
-      <div class="stat-card"><div class="label">Failed</div><div class="value">${c.failed}</div></div>
-    </div>
-    <h3>Recent executions</h3>
-    ${table(
-      ["Execution", "Agent", "Action", "Decision", "Status", "Created"],
-      (data.recent_executions || []).map((e) => [
-        `<a href="#" data-exec="${e.execution_id}">${e.execution_id}</a>`,
-        e.agent_id,
-        e.action,
-        badge(e.decision),
-        badge(e.status),
-        e.created_at,
-      ])
-    )}
-  `;
-  content.querySelectorAll("[data-exec]").forEach((el) => {
-    el.addEventListener("click", (ev) => {
-      ev.preventDefault();
-      showExecution(el.getAttribute("data-exec"));
-    });
+  const stats = [["Agents", data.total_agents, "agents"],["Pending approvals",c.pending_approvals,"approvals"],
+    ["Succeeded",c.succeeded,"executions"], ["Blocked",c.blocked_decisions,"executions"], ["Failed",c.failed,"executions"]];
+  const gateway = currentUser?.role === "administrator" && !data.total_agents;
+  content.innerHTML = heading("Overview", `Activity across your latest ${data.total_executions_sampled} executions.`) +
+    `<div class="stat-grid">${stats.map(([label,n,dest]) =>
+      `<button data-go="${dest}" class="stat-card">${label}<strong>${n}</strong></button>`).join("")}</div>
+    ${gateway ? `<div class="welcome"><div><h3>Set up your first agent</h3>
+      <p>Choose which tools it can use and which actions need approval.</p></div>
+      <button class="btn btn-primary" data-go="gateway">Open MCP permissions →</button></div>` : ""}
+    <div class="heading"><h3>Recent executions</h3><button class="btn" data-go="executions">View all</button></div>
+    <div class="collection">${data.recent_executions.length ? table(
+      ["Execution","Agent","Action","Decision","Status","Created"],
+      data.recent_executions.slice(0,8).map(e => [
+        execLink(e), escapeText(e.agent_id), escapeText(e.action), badge(e.decision), badge(e.status), timestamp(e.created_at)
+      ])) : '<div class="empty"><strong>No executions yet</strong><p>Tool calls will appear here as agents run.</p></div>'}</div>`;
+  content.querySelectorAll("[data-go]").forEach(b => b.onclick = () => load(b.dataset.go));
+}
+
+content.addEventListener("click", async e => {
+  const link = e.target.closest("[data-exec]");
+  if (!link) return;
+  e.preventDefault();
+  const panel = openPanel("Execution details", "<p>Loading events…</p>", true);
+  try {
+    const detail = await api(`/api/v1/executions/${encodeURIComponent(link.dataset.exec)}`);
+    const row = detail.execution;
+    panel.querySelector("p").outerHTML = `
+      <code>${escapeText(row.execution_id)}</code>
+      <p>${escapeText(row.agent_id)} · ${escapeText(row.action)}</p>
+      ${badge(row.decision)} ${badge(row.status)}
+      <p>Correlation ID · ${escapeText(row.correlation_id || "—")}</p>
+      <p>Root · ${escapeText(row.root_execution_id || "—")}</p><h3>Events</h3>
+      ${table(["Time","Type","Actor"], detail.events.map(ev => [timestamp(ev.timestamp),escapeText(ev.event_type),escapeText(ev.actor)]))}`;
+  } catch (err) { formError(panel,err); }
+});
+
+function renderAgents() {
+  return mountList({
+    id:"agents", agents:true, title:"Agents", subtitle:"Registered agents and their assigned policies.",
+    actions:currentUser?.role === "administrator" ? '<button class="btn btn-primary" id="add">+ Add agent</button>' : "",
+    placeholder:"Search agents or policies", empty:"No agents registered",
+    status:[["active","Active"],["inactive","Inactive"]],
+    columns:[["Agent",agentCell,true],["Environment",field("environment")],["Runtime",field("runtime")],statusColumn,["Policy",attached]],
+    onDraw(list) { if (list.find("#add")) list.find("#add").onclick = () => addAgent(list); }
   });
 }
-
-async function showExecution(id) {
-  const detail = await api(`/api/v1/executions/${id}`);
-  const e = detail.execution;
-  content.innerHTML = `
-    <h2>Execution ${e.execution_id}</h2>
-    <p class="detail-meta">Agent: <strong>${e.agent_id}</strong> · Action: <strong>${e.action}</strong> · Decision: ${badge(e.decision)} · Status: ${badge(e.status)}</p>
-    <p class="detail-meta">Correlation: ${e.correlation_id || "—"} · Root: ${e.root_execution_id || "—"}</p>
-    <h3>Events</h3>
-    ${table(
-      ["Time", "Type", "Actor"],
-      detail.events.map((ev) => [ev.timestamp, ev.event_type, ev.actor])
-    )}
-    <p><a href="#" id="back">← Back</a></p>
-  `;
-  document.getElementById("back").onclick = (ev) => {
-    ev.preventDefault();
-    renderExecutions();
-  };
-}
-
-async function renderAgents() {
-  const agents = await api("/api/v1/agents");
-  content.innerHTML = `
-    <h2>Agents</h2>
-    ${table(
-      ["ID", "Name", "Environment", "Status", "Attached policy"],
-      agents.map((a) => [
-        a.agent_id,
-        a.name,
-        a.environment,
-        a.status,
-        a.attached_policy || "—",
-      ])
-    )}
-  `;
-}
-
-async function renderExecutions() {
-  const rows = await api("/api/v1/executions?limit=100");
-  content.innerHTML = `
-    <h2>Executions</h2>
-    ${table(
-      ["Execution", "Agent", "Action", "Resource", "Decision", "Status", "Created"],
-      rows.map((e) => [
-        `<a href="#" data-exec="${e.execution_id}">${e.execution_id}</a>`,
-        e.agent_id,
-        e.action,
-        e.resource,
-        badge(e.decision),
-        badge(e.status),
-        e.created_at,
-      ])
-    )}
-  `;
-  content.querySelectorAll("[data-exec]").forEach((el) => {
-    el.addEventListener("click", (ev) => {
-      ev.preventDefault();
-      showExecution(el.getAttribute("data-exec"));
-    });
+function renderExecutions() {
+  return mountList({
+    id:"executions", title:"Executions", subtitle:"Inspect decisions, outcomes and execution events.",
+    placeholder:"Search agents, actions or IDs", empty:"No executions recorded",
+    status:["SUCCEEDED","FAILED","BLOCKED","WAITING_APPROVAL","DENIED","CANCELLED","EXECUTING","APPROVED","REQUESTED","EVALUATED","EXPIRED"].map(s => [s,s.toLowerCase().replaceAll("_"," ")]),
+    columns:[["Execution",execLink,true],["Agent",field("agent_id")],["Action",field("action")],["Resource",field("resource")],
+      ["Decision",row=>badge(row.decision)],statusColumn,["Created",row=>timestamp(row.created_at)]]
   });
 }
-
-async function renderApprovals() {
-  const pending = await api("/api/v1/approvals/pending");
-  const canOperate = currentUser && ["operator", "administrator"].includes(currentUser.role);
-  content.innerHTML = `
-    <h2>Pending approvals</h2>
-    ${table(
-      ["Approval", "Execution", "Agent", "Action", "Expires", "Actions"],
-      pending.map((p) => [
-        p.approval_id,
-        p.execution_id,
-        p.agent_id,
-        p.action,
-        p.expires_at,
-        canOperate
-          ? `<button type="button" class="btn btn-primary" data-grant="${p.approval_id}">Grant</button>
-         <button type="button" class="btn" data-deny="${p.approval_id}">Deny</button>`
-          : "—",
-      ])
-    )}
-  `;
-  if (!canOperate) return;
-  content.querySelectorAll("[data-grant]").forEach((btn) => {
-    btn.onclick = async () => {
-      await api(`/api/v1/approvals/${btn.dataset.grant}/grant`, {
-        method: "POST",
-        body: JSON.stringify({}),
+function renderApprovals() {
+  const operator = ["operator","administrator"].includes(currentUser?.role);
+  return mountList({
+    id:"approvals", title:"Approvals", subtitle:"Review pending requests before they expire.",
+    placeholder:"Search agents, actions or IDs", empty:"No requests waiting for approval",
+    columns:[["Agent", field("agent_id"),true],["Action",field("action"),true],["Execution",execLink],
+      ["Review fields",field("review"),true],["Expires",row=>timestamp(row.expires_at)],
+      ...(operator ? [["Decision",(_,i)=>`<div class="actions"><button class="btn btn-primary" data-grant="${i}">Grant</button>
+        <button class="btn danger" data-deny="${i}">Deny</button></div>`,true]] : [])],
+    onDraw(list,data) {
+      list.root.querySelectorAll("[data-grant],[data-deny]").forEach(b => b.onclick = async () => {
+        const op = b.hasAttribute("data-grant") ? "grant" : "deny";
+        const id = data.items[b.dataset[op]].approval_id;
+        b.disabled = true;
+        try {
+          await api(`/api/v1/approvals/${encodeURIComponent(id)}/${op}`, {method:"POST", body:JSON.stringify(op==="deny" ? {reason:"denied"} : {})});
+          list.notice(op==="deny" ? "Request denied." : "Request approved.");
+        } catch(err) { list.notice(err.message,true); }
+        await list.reload();
       });
-      renderApprovals();
-    };
-  });
-  content.querySelectorAll("[data-deny]").forEach((btn) => {
-    btn.onclick = async () => {
-      await api(`/api/v1/approvals/${btn.dataset.deny}/deny`, {
-        method: "POST",
-        body: JSON.stringify({ reason: "denied" }),
-      });
-      renderApprovals();
-    };
+    }
   });
 }
-
-async function renderPolicies() {
-  const policies = await api("/api/v1/policies");
-  content.innerHTML = `
-    <h2>Policies</h2>
-    ${table(
-      ["Policy", "Version", "Active", "Name", "Created"],
-      policies.map((p) => [
-        p.policy_id,
-        p.version,
-        p.is_active ? "yes" : "",
-        p.name,
-        p.created_at,
-      ])
-    )}
-  `;
+function renderPolicies() {
+  return mountList({
+    id:"policies", title:"Policies", subtitle:"Policy versions registered with this control plane.",
+    placeholder:"Search policies", empty:"No policies registered",
+    status:[["active","Active"],["inactive","Inactive"]],
+    columns:[["Policy",field("policy_id"),true],["Version",field("version")],statusColumn,["Name",field("name")],["Created",row=>timestamp(row.created_at)]]
+  });
 }
-
-async function renderAdmin() {
-  const [teams, sso, audit] = await Promise.all([
-    api("/api/v1/admin/teams"),
-    api("/api/v1/admin/sso/providers"),
-    api("/api/v1/admin/audit?limit=50"),
-  ]);
-  content.innerHTML = `
-    <h2>Administration</h2>
-    <h3>Teams</h3>
-    ${table(["Team ID", "Name", "Created"], teams.map((t) => [t.team_id, t.name, t.created_at]))}
-    <h3>SSO providers</h3>
-    <p class="detail-meta">Configure OIDC for Azure Entra ID, Okta, Google, Keycloak, Auth0, etc. SAML ACS is reserved for enterprise module.</p>
-    ${table(
-      ["ID", "Name", "Protocol", "Enabled"],
-      sso.map((p) => [p.provider_id, p.display_name, p.protocol, p.enabled ? "yes" : "no"])
-    )}
-    <form id="sso-form" class="admin-form">
-      <h4>Add / update OIDC provider</h4>
-      <label>Display name <input name="display_name" placeholder="Azure AD" required /></label>
-      <label>Issuer URL <input name="issuer" placeholder="https://login.microsoftonline.com/{tenant}/v2.0" required /></label>
-      <label>Client ID <input name="client_id" required /></label>
-      <label>Client secret <input name="client_secret" type="password" /></label>
-      <label>Default role
-        <select name="default_role">
-          <option value="viewer">viewer</option>
-          <option value="operator">operator</option>
-          <option value="administrator">administrator</option>
-        </select>
-      </label>
-      <label><input type="checkbox" name="enabled" checked /> Enabled</label>
-      <button type="submit" class="btn btn-primary">Save OIDC provider</button>
-    </form>
-    <h3>Audit log (recent)</h3>
-    ${table(
-      ["Time", "Actor", "Action", "Resource"],
-      audit.map((a) => [a.created_at, a.actor_username, a.action, `${a.resource_type || ""}:${a.resource_id || ""}`])
-    )}
-  `;
-  document.getElementById("sso-form").onsubmit = async (e) => {
-    e.preventDefault();
-    const f = new FormData(e.target);
-    await api("/api/v1/admin/sso/providers", {
-      method: "POST",
-      body: JSON.stringify({
-        protocol: "oidc",
-        display_name: f.get("display_name"),
-        enabled: f.get("enabled") === "on",
-        config: {
-          issuer: f.get("issuer"),
-          client_id: f.get("client_id"),
-          client_secret: f.get("client_secret") || undefined,
-          default_role: f.get("default_role"),
-        },
-      }),
-    });
-    renderAdmin();
-  };
+function renderAudit() {
+  return mountList({
+    id:"audit",title:"Audit log",subtitle:"Account activity and changes to access, policies and credentials.",
+    placeholder:"Search actors, actions or resources",empty:"No audit entries",
+    columns:[["Time",row=>timestamp(row.created_at)],["Actor",field("actor_username")],["Action",field("action"),true],
+      ["Type",field("resource_type")],["Resource",field("resource_id")]]
+  });
 }
-
-const views = {
-  overview: renderOverview,
-  agents: renderAgents,
-  executions: renderExecutions,
-  approvals: renderApprovals,
-  policies: renderPolicies,
-  admin: renderAdmin,
-};
+const views = {overview:renderOverview, agents:renderAgents, gateway:renderGateway, executions:renderExecutions,
+  approvals:renderApprovals, policies:renderPolicies, audit:renderAudit, admin:renderAdmin};
+const menu = document.getElementById("menu");
+function toggleMenu(open) {
+  document.body.classList.toggle("menu-open",open);
+  menu.setAttribute("aria-expanded", String(open));
+}
+menu.onclick = () => toggleMenu(!document.body.classList.contains("menu-open"));
+document.addEventListener("keydown", e => { if (e.key==="Escape") toggleMenu(false); });
 
 async function load(view) {
+  toggleMenu(false);
+  activeList = null;
   currentView = view;
-  buttons.forEach((b) => b.classList.toggle("active", b.dataset.view === view));
+  buttons.forEach(b => {
+    b.classList.toggle("active", b.dataset.view === view);
+    if (b.dataset.view === view) document.getElementById("crumb").textContent = b.textContent;
+  });
   try {
     await views[view]();
   } catch (err) {
-    content.innerHTML = `<p class="error">${err.message}</p>`;
+    if (view === currentView) content.innerHTML = `<p class="error">${escapeText(err.message)}</p>`;
   }
 }
-
 async function bootstrap() {
   const cfg = await fetch("/api/v1/auth/config").then((r) => r.json());
   if (cfg.setup_required) {
@@ -355,6 +278,10 @@ async function bootstrap() {
     if (userChip) {
       userChip.textContent = `${currentUser.username} (${currentUser.role})`;
     }
+    document.querySelector('[data-view="gateway"]').classList.toggle("hidden", currentUser.role !== "administrator");
+    document.querySelector('[data-view="audit"]').classList.toggle("hidden", currentUser.role !== "administrator");
+    const team = currentUser.teams?.find(t => t.team_id === currentUser.team_id);
+    if (team) document.getElementById("workspace-name").textContent = team.name;
     const adminBtn = document.querySelector('[data-view="admin"]');
     if (adminBtn) {
       adminBtn.classList.toggle("hidden", currentUser.role !== "administrator");

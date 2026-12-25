@@ -35,9 +35,10 @@ jobs:
         run: docker build -t sqube-agent-control:ci .
       - name: Smoke test
         run: |
-          docker run -d --name cp -p 127.0.0.1:8080:8080 sqube-agent-control:ci
-          for i in $(seq 1 30); do curl -fs http://127.0.0.1:8080/api/v1/health && exit 0; sleep 1; done
-          docker logs cp; exit 1
+          docker run -d --name cp -e SQUBE_MCP_DEMO=1 -p 127.0.0.1:8080:8080 sqube-agent-control:ci
+          curl -fsS --retry 15 --retry-delay 1 --retry-all-errors http://127.0.0.1:8080/api/v1/health || { docker logs cp; exit 1; }
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8080/mcp)" = 401
+          curl -fsS http://127.0.0.1:8080/assets/gateway.js > /dev/null
 
   node:
     runs-on: ubuntu-latest

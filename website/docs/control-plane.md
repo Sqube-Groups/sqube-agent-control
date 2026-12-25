@@ -7,6 +7,8 @@ title: Control plane
 
 The **control plane** provides fleet visibility and administration. The **execution kernel** (SDK + local ledger) remains the runtime data plane and works without the control plane.
 
+The [v1.2.0a1 preview](./mcp-gateway.md) also checks tool calls routed through an optional MCP gateway. The v1.1.0 image supports local SDK checks and event ingestion. Build the preview source to use central tool permissions.
+
 ## Run locally
 
 ```bash

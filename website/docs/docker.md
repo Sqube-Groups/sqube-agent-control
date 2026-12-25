@@ -7,6 +7,8 @@ title: Docker
 
 The control plane (API + dashboard) ships as a container image. The SDKs stay libraries inside your agents; the image is the one server component.
 
+The [v1.2.0a1 preview](./mcp-gateway.md) also checks tool calls routed through an optional MCP gateway. The v1.1.0 image supports local SDK checks and event ingestion. Build the preview source to use central tool permissions.
+
 ## Single container
 
 Build the image from a checkout of the repository. This works without GitHub Container Registry access.

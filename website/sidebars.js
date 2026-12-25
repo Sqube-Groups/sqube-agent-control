@@ -6,6 +6,7 @@ const sidebars = {
     'concepts',
     'architecture',
     'control-plane',
+    'mcp-gateway',
     'docker',
     'event-ingestion',
     'control-plane-auth',

@@ -82,7 +82,10 @@ class ControlPlaneStore:
         parent = Path(plane_db_path).parent
         if str(parent) not in ("", "."):
             parent.mkdir(parents=True, exist_ok=True)
-        self._conn = sqlite3.connect(plane_db_path, check_same_thread=False)
+        self.plane_db_path = plane_db_path
+        self.ledger_path = ledger_path
+        # FastAPI worker threads must not share cached in-flight SQLite statements.
+        self._conn = sqlite3.connect(plane_db_path, check_same_thread=False, cached_statements=0)
         self._conn.row_factory = sqlite3.Row
         self._conn.executescript(_SCHEMA)
         self._ledger = SQLiteExecutionStore(ledger_path)
@@ -268,7 +271,7 @@ class ControlPlaneStore:
         return merged[:limit]
 
     def register_agent(
-        self, reg: AgentRegistration, *, actor_username: str | None = None
+        self, reg: AgentRegistration, *, actor_username: str | None = None, create_only: bool = False
     ) -> dict[str, Any]:
         now = _utc_now()
         caps = json.dumps(reg.capabilities or [])
@@ -276,7 +279,7 @@ class ControlPlaneStore:
         if reg.policy_id and not policy_version:
             policy_version = self.identity.get_active_policy_version(reg.policy_id)
         existing = self.get_agent(reg.agent_id)
-        if existing:
+        if existing and not create_only:
             self._conn.execute(
                 "UPDATE agents SET name=?, runtime=?, version=?, environment=?, status=?, "
                 "capabilities=?, policy_id=?, policy_version=?, updated_at=? WHERE agent_id=?",
@@ -294,10 +297,10 @@ class ControlPlaneStore:
                 ),
             )
         else:
-            self._conn.execute(
+            cursor = self._conn.execute(
                 "INSERT INTO agents (agent_id, name, runtime, version, environment, status, "
                 "capabilities, policy_id, policy_version, created_at, updated_at) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(agent_id) DO NOTHING",
                 (
                     reg.agent_id,
                     reg.name,
@@ -312,6 +315,9 @@ class ControlPlaneStore:
                     now,
                 ),
             )
+            if not cursor.rowcount:
+                self._conn.commit()
+                raise FileExistsError("Agent ID already registered")
         self._conn.commit()
         agent = self.enrich_agent(self.get_agent(reg.agent_id) or {})
         self.identity.audit(
@@ -464,7 +470,7 @@ class ControlPlaneStore:
         return out
 
     def overview(self) -> dict[str, Any]:
-        agents = self.list_agents(limit=10_000)
+        agent_count = self._conn.execute("SELECT COUNT(*) FROM agents").fetchone()[0]
         executions = self._merge_executions(limit=500)
         pending = self._ledger.list_approval_requests(status="PENDING", limit=500)
         allowed = blocked = approval_req = succeeded = failed = cancelled = 0
@@ -484,7 +490,7 @@ class ControlPlaneStore:
             elif status == "CANCELLED":
                 cancelled += 1
         return {
-            "total_agents": len(agents),
+            "total_agents": agent_count,
             "total_executions_sampled": len(executions),
             "counts": {
                 "allowed_decisions": allowed,
@@ -493,7 +499,7 @@ class ControlPlaneStore:
                 "succeeded": succeeded,
                 "failed": failed,
                 "cancelled": cancelled,
-                "pending_approvals": len(pending),
+                "pending_approvals": self.ledger.pending_approval_count(),
             },
             "recent_executions": executions[:20],
             "pending_approvals": [

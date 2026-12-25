@@ -1,8 +1,32 @@
 # Sqube Agent Control
 
-Decide which tools an AI agent can run. Share a JSON policy between Python and Node.js, require human approval for selected actions, and inspect the outcome in a local SQLite ledger.
+Give each AI agent its own tool permissions. For the same refund request, Support can ask for approval, Finance can proceed and a reporting agent can be blocked.
 
-Sqube checks calls routed through the SDK. Keep service permissions and host controls in place for code that can bypass the wrapper.
+## What each version supports
+
+| Capability | [v1.1.0 stable](https://github.com/Sqube-Groups/sqube-agent-control/releases/tag/v1.1.0) | v1.2.0a1 source preview |
+|---|---|---|
+| Local SDK checks, policy testing, approvals and ledger | Yes | Yes |
+| Docker dashboard and event ingestion | Yes | Yes |
+| Central MCP checks using a separate key per agent | No | Opt in |
+| Compare rules, copy a draft, pause access and rotate keys | No | Yes |
+| Search, pagination, saved table views and team role editor | No | Yes |
+
+The preview keeps existing SDK checks in place. The new Python server can enforce permissions on MCP calls from multiple frameworks. Node.js and Rust stay at their existing versions. Keep direct service credentials away from agents that must go through Sqube.
+
+### Try the preview with Docker
+
+From this preview source tree, run the demo with a separate volume.
+
+```bash
+docker build -t sqube-agent-control:1.2.0a1 .
+docker run -d --name sqube-mcp-preview -p 127.0.0.1:8080:8080 \
+  -v sqube-mcp-preview-data:/data -e SQUBE_MCP_DEMO=1 sqube-agent-control:1.2.0a1
+```
+
+Open [setup](http://127.0.0.1:8080/setup) and create an administrator. Choose **MCP permissions → Load sample agents**. Compare `issue_refund`, then open **Manage** to change a rule. The demo makes no real refunds.
+
+See the [gateway guide](website/docs/mcp-gateway.md) for the OpenAI Agents SDK and LangGraph walkthrough, deployment limits and key management.
 
 ## Try a support agent policy
 
@@ -17,11 +41,9 @@ sqube-agent-guard policy test examples/policies/support.json examples/policies/s
 
 Use `--baseline old.json` to see which decisions changed and `--json` for CI. [Learn how to write and test a policy](website/docs/policies.md).
 
-## Status
+## Stable SDKs
 
-**v1.1.0** on [`main`](https://github.com/Sqube-Groups/sqube-agent-control/tree/main) — Python is the reference SDK; Node and Rust implement the shared execution contract ([`tests/contract/`](tests/contract/)). See [CHANGELOG.md](CHANGELOG.md) and [V1_SYNC_SEMANTICS.md](tests/contract/V1_SYNC_SEMANTICS.md).
-
-## SDKs
+Python is the reference SDK. Node and Rust implement the shared execution contract ([`tests/contract/`](tests/contract/)). See [CHANGELOG.md](CHANGELOG.md) and [V1_SYNC_SEMANTICS.md](tests/contract/V1_SYNC_SEMANTICS.md).
 
 | Language | Package | Path |
 |----------|---------|------|

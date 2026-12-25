@@ -24,7 +24,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 COPY --from=build /dist/*.whl /tmp/
 RUN whl="$(ls /tmp/*.whl)" \
-    && pip install --no-cache-dir "${whl}[control-plane,policy,otel]" \
+    && pip install --no-cache-dir "${whl}[gateway,policy,otel]" \
     && rm -f /tmp/*.whl \
     && useradd --system --uid 10001 --home-dir /data --shell /usr/sbin/nologin sqube \
     && mkdir -p /data && chown sqube:sqube /data
