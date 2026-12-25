@@ -126,6 +126,8 @@ cd rust && cargo test
 
 Maintainers can push a version tag on `main` or add a `Sqube-Release: vX.Y.Z` trailer to a merge commit on `main`. The trailer requests a release after Python, Node, Rust and Docker CI pass. Both paths check the package versions and changelog before publishing. Tags must be new for each version.
 
+If only npm publishing failed, use a `Sqube-Npm-Retry: <sha256>` trailer on a main commit with the SHA-256 digest of the GitHub release tarball. This verifies and publishes the existing npm archive for the version in `nodejs/package.json` without moving its tag.
+
 ## Project layout
 
 ```text

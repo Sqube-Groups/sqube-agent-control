@@ -77,3 +77,33 @@ jobs:
     secrets:
       PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
       NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+  retry-npm:
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      contains(github.event.head_commit.message, 'Sqube-Npm-Retry: ')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify the requested archive from the existing GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          digest=$(git log -1 --format='%(trailers:key=Sqube-Npm-Retry,valueonly)')
+          [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+          version=$(jq -r .version nodejs/package.json)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          file="sqube-agent-guard-$version.tgz"
+          gh release download "v$version" --pattern "$file"
+          echo "$digest  $file" | sha256sum --check
+          tar xOf "$file" package/package.json | jq -e --arg v "$version" \
+            '.name == "sqube-agent-guard" and .version == $v'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          registry-url: "https://registry.npmjs.org"
+      - run: npm publish ./sqube-agent-guard-*.tgz --ignore-scripts --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
