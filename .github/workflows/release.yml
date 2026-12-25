@@ -1,13 +1,17 @@
 name: Release
 
-# Publishes to PyPI, npm, and GHCR (Docker) only when a semver tag (v*.*.*) is pushed and the
-# tagged commit is on main. Tag from main after merge; tags on other branches
-# are rejected by the assert-on-main job.
-
+# A maintainer can push a version tag or request it with a Sqube-Release
+# trailer on main. CI only calls this workflow after all four jobs pass.
 on:
   push:
     tags:
       - "v*.*.*"
+  workflow_call:
+    secrets:
+      PYPI_API_TOKEN:
+        required: true
+      NPM_TOKEN:
+        required: true
 
 permissions:
   contents: read
@@ -15,16 +19,43 @@ permissions:
 jobs:
   assert-on-main:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Verify tagged commit is on main
+      - name: Verify release commit and package versions
+        id: version
         run: |
           git fetch origin main
           git merge-base --is-ancestor HEAD origin/main
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            tag="$GITHUB_REF_NAME"
+          else
+            test "$GITHUB_REF" = refs/heads/main
+            tag=$(git log -1 --format='%(trailers:key=Sqube-Release,valueonly)')
+          fi
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          python3 - "${tag#v}" <<'PY'
+          import json, sys, tomllib
+          from pathlib import Path
+          version = sys.argv[1]
+          assert tomllib.loads(Path("pyproject.toml").read_text())["project"]["version"] == version
+          assert tomllib.loads(Path("rust/Cargo.toml").read_text())["package"]["version"] == version
+          assert json.loads(Path("nodejs/package.json").read_text())["version"] == version
+          assert f"## {version}" in Path("CHANGELOG.md").read_text().splitlines()
+          PY
+          if git show-ref --verify --quiet "refs/tags/$tag"; then
+            test "$(git rev-parse "refs/tags/$tag^{commit}")" = "$GITHUB_SHA"
+          else
+            git push origin "$GITHUB_SHA:refs/tags/$tag"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
-  python:
+  build:
     needs: assert-on-main
     runs-on: ubuntu-latest
     steps:
@@ -32,13 +63,38 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Build wheel and sdist
-        run: pip install build && python -m build
-      - name: Verify wheel contains the package
+      - name: Build and test the installed wheel
         run: |
+          pip install build
+          python -m build
           python -m venv /tmp/wheel-venv
           /tmp/wheel-venv/bin/pip install "$(ls dist/*.whl)[control-plane]"
-          cd /tmp && /tmp/wheel-venv/bin/python -c "import sqube_agent_guard.control_plane.api"
+          /tmp/wheel-venv/bin/python -I -c "import sqube_agent_guard.control_plane.api"
+          /tmp/wheel-venv/bin/sqube-agent-guard policy test examples/policies/support{,.cases}.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Build npm package
+        working-directory: nodejs
+        run: |
+          npm ci
+          npm run build
+          npm pack --pack-destination ../dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: dist/
+          if-no-files-found: error
+
+  python:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: dist
+      - run: rm dist/*.tgz
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
@@ -47,20 +103,18 @@ jobs:
           skip-existing: true
 
   node:
-    needs: assert-on-main
+    needs: build
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: nodejs
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: dist
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
           registry-url: "https://registry.npmjs.org"
-      - run: npm ci
-      - run: npm run build
-      - run: npm publish --access public
+      - run: npm publish dist/*.tgz --access public
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
@@ -84,8 +138,8 @@ jobs:
         with:
           images: ghcr.io/sqube-groups/sqube-agent-control
           tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{version}},value=${{ needs.assert-on-main.outputs.tag }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ needs.assert-on-main.outputs.tag }}
             type=raw,value=latest
       - uses: docker/build-push-action@v6
         with:
@@ -96,34 +150,25 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
 
   github:
-    needs: [python, node, docker]
+    needs: [assert-on-main, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
-      - name: Publish release notes from the changelog
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: dist
+      - name: Publish release notes and installable packages
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.assert-on-main.outputs.tag }}
         run: |
-          awk -v version="${GITHUB_REF_NAME#v}" '
+          awk -v version="${TAG#v}" '
             /^## / { print_section = ($2 == version); next }
             print_section { print }
           ' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
           test -s "$RUNNER_TEMP/notes.md"
-          gh release create "$GITHUB_REF_NAME" --verify-tag \
-            --title "Sqube Agent Control $GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"
-
-  # crates.io publish disabled until a registry account/token is available.
-  # rust:
-  #   runs-on: ubuntu-latest
-  #   defaults:
-  #     run:
-  #       working-directory: rust
-  #   steps:
-  #     - uses: actions/checkout@v4
-  #     - uses: dtolnay/rust-toolchain@stable
-  #     - uses: katyo/publish-crates-action@v2
-  #       with:
-  #         registry-token: ${{ secrets.CARGO_REGISTRY_TOKEN }}
-  #         path: rust
+          gh release create "$TAG" --verify-tag --title "Sqube Agent Control $TAG" \
+            --notes-file "$RUNNER_TEMP/notes.md" dist/*

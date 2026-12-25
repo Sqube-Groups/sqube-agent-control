@@ -35,7 +35,7 @@ jobs:
         run: docker build -t sqube-agent-control:ci .
       - name: Smoke test
         run: |
-          docker run -d --name cp -p 8080:8080 sqube-agent-control:ci
+          docker run -d --name cp -p 127.0.0.1:8080:8080 sqube-agent-control:ci
           for i in $(seq 1 30); do curl -fs http://127.0.0.1:8080/api/v1/health && exit 0; sleep 1; done
           docker logs cp; exit 1
 
@@ -64,3 +64,16 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Cargo test
         run: cargo test --locked
+
+  release:
+    needs: [python, node, rust, docker]
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      contains(github.event.head_commit.message, 'Sqube-Release: v')
+    permissions:
+      contents: write
+      packages: write
+    uses: ./.github/workflows/release.yml
+    secrets:
+      PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
+      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
