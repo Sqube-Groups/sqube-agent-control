@@ -20,7 +20,7 @@ v1.0 covers deterministic policy, approvals, tamper-evident ledgers, optional Op
 
 ```bash
 pip install sqube-agent-guard
-npm install sqube-agent-guard
+npm install https://github.com/Sqube-Groups/sqube-agent-control/releases/download/v1.1.0/sqube-agent-guard-1.1.0.tgz
 ```
 
 Rust: build from the repository `rust/` directory (crates.io pending).

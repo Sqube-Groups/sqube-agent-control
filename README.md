@@ -26,7 +26,7 @@ Use `--baseline old.json` to see which decisions changed and `--json` for CI. [L
 | Language | Package | Path |
 |----------|---------|------|
 | Python | [`sqube-agent-guard`](https://pypi.org/project/sqube-agent-guard/) **1.1.0** (PyPI) | `src/sqube_agent_guard/` |
-| Node.js | [`sqube-agent-guard`](https://www.npmjs.com/package/sqube-agent-guard) **1.1.0** (npm) | [`nodejs/`](nodejs/) |
+| Node.js | [`sqube-agent-guard` **1.1.0**](https://github.com/Sqube-Groups/sqube-agent-control/releases/download/v1.1.0/sqube-agent-guard-1.1.0.tgz) (GitHub release) | [`nodejs/`](nodejs/) |
 | Rust | build from repo (not on crates.io yet) | [`rust/`](rust/) |
 
 **Docs:** [sqube-groups.github.io/sqube-agent-control/docs/intro](https://sqube-groups.github.io/sqube-agent-control/docs/intro)
@@ -93,12 +93,12 @@ guard.wrap_action(
 
 ```bash
 pip install sqube-agent-guard
-npm install sqube-agent-guard
+npm install https://github.com/Sqube-Groups/sqube-agent-control/releases/download/v1.1.0/sqube-agent-guard-1.1.0.tgz
 ```
 
 Rust: clone and build from `rust/` ([rust/README.md](rust/README.md)).
 
-If your registry is missing a version, the [GitHub release](https://github.com/Sqube-Groups/sqube-agent-control/releases/tag/v1.1.0) also includes a Python wheel and npm tarball.
+Use the linked Node.js archive for v1.1.0. Older versions ignore `default_decision` and allow unmatched tools.
 
 ## Docker
 

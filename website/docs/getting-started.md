@@ -47,8 +47,10 @@ See [Control plane](./control-plane.md) and [Event ingestion](./event-ingestion.
 
 ## Node.js
 
+Install the npm archive from the [v1.1.0 release](https://github.com/Sqube-Groups/sqube-agent-control/releases/tag/v1.1.0). Versions prior to 1.1.0 ignore the `default_decision` field in a policy bundle.
+
 ```bash
-npm install sqube-agent-guard
+npm install https://github.com/Sqube-Groups/sqube-agent-control/releases/download/v1.1.0/sqube-agent-guard-1.1.0.tgz
 ```
 
 ```typescript
