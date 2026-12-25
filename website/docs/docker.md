@@ -9,14 +9,19 @@ The control plane (API + dashboard) ships as a container image. The SDKs stay li
 
 ## Single container
 
+Build the image from a checkout of the repository. This works without GitHub Container Registry access.
+
 ```bash
 export SQUBE_API_KEY="$(openssl rand -hex 32)"
+docker build -t sqube-agent-control:local .
 docker run -d --name sqube \
   -p 127.0.0.1:8080:8080 \
   -v sqube-data:/data \
   -e SQUBE_API_KEY \
-  ghcr.io/sqube-groups/sqube-agent-control:latest
+  sqube-agent-control:local
 ```
+
+If you have access to the published package, you can skip the build and use `ghcr.io/sqube-groups/sqube-agent-control:1.1.0` as the image name. Anonymous pulls may require the organization to change the package visibility.
 
 Open **http://127.0.0.1:8080/setup** to create the administrator account. Data (`control_plane.sqlite3`, `sqube_ledger.sqlite3`) lives in the `/data` volume.
 
@@ -26,7 +31,7 @@ From a clone of the repository:
 
 ```bash
 export SQUBE_API_KEY="$(openssl rand -hex 32)"
-docker compose up -d                      # control plane only
+docker compose up --build -d              # control plane only
 docker compose --profile demo up --build  # plus a demo agent that exports events
 ```
 

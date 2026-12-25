@@ -98,12 +98,17 @@ npm install sqube-agent-guard
 
 Rust: clone and build from `rust/` ([rust/README.md](rust/README.md)).
 
+If your registry is missing a version, the [GitHub release](https://github.com/Sqube-Groups/sqube-agent-control/releases/tag/v1.1.0) also includes a Python wheel and npm tarball.
+
 ## Docker
+
+Build from the repository root to run locally without a GitHub Container Registry login.
 
 ```bash
 export SQUBE_API_KEY="$(openssl rand -hex 32)"
+docker build -t sqube-agent-control:local .
 docker run -d -p 127.0.0.1:8080:8080 -v sqube-data:/data \
-  -e SQUBE_API_KEY ghcr.io/sqube-groups/sqube-agent-control:latest
+  -e SQUBE_API_KEY sqube-agent-control:local
 
 # or, from a clone: control plane + demo agent
 docker compose --profile demo up --build
