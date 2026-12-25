@@ -10,10 +10,11 @@ The control plane (API + dashboard) ships as a container image. The SDKs stay li
 ## Single container
 
 ```bash
+export SQUBE_API_KEY="$(openssl rand -hex 32)"
 docker run -d --name sqube \
   -p 127.0.0.1:8080:8080 \
   -v sqube-data:/data \
-  -e SQUBE_API_KEY=your-ingest-key \
+  -e SQUBE_API_KEY \
   ghcr.io/sqube-groups/sqube-agent-control:latest
 ```
 
@@ -24,9 +25,12 @@ Open **http://127.0.0.1:8080/setup** to create the administrator account. Data (
 From a clone of the repository:
 
 ```bash
+export SQUBE_API_KEY="$(openssl rand -hex 32)"
 docker compose up -d                      # control plane only
 docker compose --profile demo up --build  # plus a demo agent that exports events
 ```
+
+Choose one Compose command. Keep the same key for the control plane and its agents across restarts.
 
 The demo agent runs three guarded actions (allowed, approval required, blocked) and posts them to the control plane, so the dashboard shows data right away.
 

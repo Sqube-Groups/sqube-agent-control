@@ -40,6 +40,7 @@ export interface WrapActionOptions {
   action: string;
   resource?: string | ((...args: unknown[]) => string);
   agentId?: string;
+  environment?: string;
 }
 
 /** v1 guard — delegates to `ExecutionEngine` for shared semantics. */
@@ -54,18 +55,21 @@ export class ExecutionGuard {
     return this.engine.ledger;
   }
 
-  simulate(action: string, resource: string | null = null, agentId = "default"): Decision {
+  simulate(
+    action: string, resource: string | null = null, agentId = "default", environment?: string
+  ): Decision {
     return this.engine.simulate({
       executionId: "sq_exec_sim",
       agentId,
       action,
       resource,
+      environment,
       parameters: {},
     });
   }
 
-  explain(action: string, resource: string | null = null, agentId = "default") {
-    const decision = this.simulate(action, resource, agentId);
+  explain(action: string, resource: string | null = null, agentId = "default", environment?: string) {
+    const decision = this.simulate(action, resource, agentId, environment);
     return { decision, policyId: this.engine.policyName() };
   }
 
@@ -96,6 +100,7 @@ export class ExecutionGuard {
         agentId,
         action,
         resource: resolveResource(resource, args as unknown[]),
+        environment: opts.environment,
         parameters,
       };
       const result = await this.engine.runControlled(ctx, () => fn(...args));

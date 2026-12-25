@@ -1,10 +1,21 @@
 # Sqube Agent Control
 
-> Open-source execution authorization infrastructure for AI agents.
+Decide which tools an AI agent can run. Share a JSON policy between Python and Node.js, require human approval for selected actions, and inspect the outcome in a local SQLite ledger.
 
-Wrap consequential actions, evaluate deterministic policy (`ALLOW` / `BLOCK` / `REQUIRE_APPROVAL`), optional human approval, and record tamper-evident execution events. **v1.0** adds policy bundles, simulation/explain, hash-chained events (Python + Node), optional OpenTelemetry, a local **control plane** (API + dashboard), and remote event ingestion.
+Sqube checks calls routed through the SDK. Keep service permissions and host controls in place for code that can bypass the wrapper.
 
-SDK wrapping is bypassable if application code skips the guard. This is **not** a replacement for IAM, API gateways, or host-level security.
+## Try a support agent policy
+
+The [example policy](examples/policies/support.json) lets a support agent read customer records, blocks restricted records and asks for approval before sending email in production. Unknown tools are blocked with `"default_decision": "BLOCK"`.
+
+Run these commands from a clone of this repository. The six [test cases](examples/policies/support.cases.json) run offline without sending email or touching a database.
+
+```bash
+python -m pip install -U sqube-agent-guard
+sqube-agent-guard policy test examples/policies/support.json examples/policies/support.cases.json
+```
+
+Use `--baseline old.json` to see which decisions changed and `--json` for CI. [Learn how to write and test a policy](website/docs/policies.md).
 
 ## Status
 
@@ -90,8 +101,9 @@ Rust: clone and build from `rust/` ([rust/README.md](rust/README.md)).
 ## Docker
 
 ```bash
+export SQUBE_API_KEY="$(openssl rand -hex 32)"
 docker run -d -p 127.0.0.1:8080:8080 -v sqube-data:/data \
-  -e SQUBE_API_KEY=your-ingest-key ghcr.io/sqube-groups/sqube-agent-control:latest
+  -e SQUBE_API_KEY ghcr.io/sqube-groups/sqube-agent-control:latest
 
 # or, from a clone: control plane + demo agent
 docker compose --profile demo up --build
@@ -109,6 +121,10 @@ cd nodejs && npm ci && npm test
 
 cd rust && cargo test
 ```
+
+## Releasing
+
+Maintainers can push a version tag on `main` or add a `Sqube-Release: vX.Y.Z` trailer to a merge commit on `main`. The trailer requests a release after Python, Node, Rust and Docker CI pass. Both paths check the package versions and changelog before publishing. Tags must be new for each version.
 
 ## Project layout
 

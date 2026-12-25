@@ -38,6 +38,7 @@ export interface ExecutionContext {
   action: string;
   resource: string | null;
   parameters: Record<string, unknown>;
+  environment?: string | null;
   timestamp?: string;
   correlationId?: string;
   rootExecutionId?: string;
@@ -99,6 +100,7 @@ export class ExecutionEngine {
   simulate(ctx: ExecutionContext): Decision {
     return this.policy(ctx.action, ctx.resource, ctx.agentId, {
       parameters: ctx.parameters,
+      environment: ctx.environment,
     });
   }
 

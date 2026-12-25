@@ -44,3 +44,19 @@ Optional bundle:
 echo '{"action":"admin_delete"}' | \
   sqube-agent-guard authorize --policy-bundle policies/org_default.json
 ```
+
+## Test a policy in CI
+
+```bash
+sqube-agent-guard policy test candidate.json cases.json --baseline current.json --json
+```
+
+Both flags are optional. The [case file](./policies) supplies the expected decisions. A baseline adds the previous decisions for review. Only a mismatch with an expectation fails a valid test run.
+
+The JSON report contains `total`, `failed` and an ordered `results` array. Each result contains `name`, `expected`, `actual`, `passed`, `matched_rules` and, if requested, `baseline`. An empty list of matched rules indicates the fallback.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | All cases passed |
+| 1 | One or more decisions differed from expectations |
+| 2 | Invalid arguments, unreadable files or malformed inputs |

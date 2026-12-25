@@ -14,7 +14,7 @@ v1.0 covers deterministic policy, approvals, tamper-evident ledgers, optional Op
 
 ## Status
 
-**v1.0** — Python is the reference SDK; Node and Rust share the synchronous execution contract (`tests/contract/`). SDK-level control is bypassable if application code skips the guard.
+**v1.1.0** — Python is the reference SDK; Node and Rust share the synchronous execution contract (`tests/contract/`). SDK-level control is bypassable if application code skips the guard.
 
 ## Install
 
@@ -24,6 +24,10 @@ npm install sqube-agent-guard
 ```
 
 Rust: build from the repository `rust/` directory (crates.io pending).
+
+## Test a tool policy
+
+Use the same JSON rules in Python and Node.js. Set `default_decision` to `BLOCK` to deny unknown tools, then check expected decisions with `sqube-agent-guard policy test`. Try the [customer support example](./policies).
 
 ## Quick start (Python)
 

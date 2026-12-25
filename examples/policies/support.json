@@ -1,0 +1,30 @@
+{
+  "policy_id": "customer-support",
+  "version": "1",
+  "default_decision": "BLOCK",
+  "rules": [
+    {
+      "name": "read customer records",
+      "when": {
+        "agent_id": "support",
+        "action": "mcp.tool.read_customer",
+        "resource_prefix": "customers"
+      },
+      "decision": "ALLOW"
+    },
+    {
+      "name": "review outgoing mail",
+      "when": {
+        "agent_id": "support",
+        "action": "mcp.tool.send_email",
+        "environment": "production"
+      },
+      "decision": "REQUIRE_APPROVAL"
+    },
+    {
+      "name": "restricted records",
+      "when": { "resource": "customers/restricted/*" },
+      "decision": "BLOCK"
+    }
+  ]
+}

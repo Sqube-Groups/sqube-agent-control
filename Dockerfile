@@ -1,7 +1,7 @@
 # Sqube Agent Control — control plane (API + dashboard) image.
 #
 #   docker build -t sqube-agent-control .
-#   docker run -p 8080:8080 -v sqube-data:/data sqube-agent-control
+#   docker run -p 127.0.0.1:8080:8080 -v sqube-data:/data sqube-agent-control
 #
 # Then open http://127.0.0.1:8080/setup to create the admin account.
 

@@ -111,17 +111,20 @@ guard.simulate("admin_delete", "users/1"); // Decision.BLOCK
 guard.explain("file.read", "file:/tmp/x");
 ```
 
-### JSON policy bundle
+### Share a JSON policy with Python
+
+The [support example](https://github.com/Sqube-Groups/sqube-agent-control/blob/v1.1.0/examples/policies/support.json) uses `"default_decision": "BLOCK"`. Only matched rules can allow a call or send it for review. Omitting this field retains the original `ALLOW` fallback.
 
 ```typescript
 import { ExecutionGuard, loadPolicyBundle } from "sqube-agent-guard";
 
-const policy = loadPolicyBundle("/path/to/org_default.json");
-const guard = new ExecutionGuard({
-  ledgerPath: "./sqube_ledger.sqlite3",
-  policy: (action, resource, agentId) => policy(action, resource, agentId),
-});
+const guard = new ExecutionGuard({ policy: loadPolicyBundle("./support.json") });
+guard.simulate("mcp.tool.read_customer", "customers/42", "support"); // ALLOW
+guard.simulate("mcp.tool.send_email", null, "support", "production"); // REQUIRE_APPROVAL
+guard.simulate("mcp.tool.delete_customer", "customers/42", "support"); // BLOCK
 ```
+
+Pass `environment` in the options to `wrapAction` for runtime checks. The [policy guide](https://sqube-groups.github.io/sqube-agent-control/docs/policies) covers rule precedence and the Python CLI for testing the same bundle in CI.
 
 ### OpenTelemetry (optional)
 

@@ -1,0 +1,43 @@
+[
+  {
+    "name": "Support can read a customer",
+    "agent_id": "support",
+    "action": "mcp.tool.read_customer",
+    "resource": "customers/42",
+    "expect": "ALLOW"
+  },
+  {
+    "name": "Restricted records take priority",
+    "agent_id": "support",
+    "action": "mcp.tool.read_customer",
+    "resource": "customers/restricted/42",
+    "expect": "BLOCK"
+  },
+  {
+    "name": "Review production email",
+    "agent_id": "support",
+    "action": "mcp.tool.send_email",
+    "environment": "production",
+    "expect": "REQUIRE_APPROVAL"
+  },
+  {
+    "name": "Missing environment does not grant access",
+    "agent_id": "support",
+    "action": "mcp.tool.send_email",
+    "expect": "BLOCK"
+  },
+  {
+    "name": "Unknown tools are blocked",
+    "agent_id": "support",
+    "action": "mcp.tool.delete_customer",
+    "resource": "customers/42",
+    "expect": "BLOCK"
+  },
+  {
+    "name": "Other agents cannot read customers",
+    "agent_id": "analytics",
+    "action": "mcp.tool.read_customer",
+    "resource": "customers/42",
+    "expect": "BLOCK"
+  }
+]

@@ -9,6 +9,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Stre
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from sqube_agent_guard import __version__
 from sqube_agent_guard.control_plane.access import (
     CSRF_HEADER,
     RequireAdmin,
@@ -102,7 +103,7 @@ class AgentPolicyBody(BaseModel):
 
 
 def create_app(store: ControlPlaneStore) -> FastAPI:
-    app = FastAPI(title="Sqube Control Plane", version="1.0.0")
+    app = FastAPI(title="Sqube Control Plane", version=__version__)
     app.state.control_plane_store = store
     app.state.oidc_states: dict[str, str] = {}
 

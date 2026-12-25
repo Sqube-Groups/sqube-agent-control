@@ -5,6 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { Decision, ActionStatus } from "./types.js";
 import { ExecutionGuard } from "./guard.js";
+import { policyFromBundle } from "./policyBundle.js";
 import { SqubeBlockedError, SqubeDeniedError, SqubeGuardError } from "./errors.js";
 
 function tmpLedger(): string {
@@ -114,4 +115,18 @@ test("fail_open on policy error", async () => {
   });
   const run = guard.wrapAction({ action: "x" }, () => "ok");
   assert.equal(await run(), "ok");
+});
+
+test("environment and the bundle fallback apply to simulation and execution", async () => {
+  const policy = policyFromBundle({
+    default_decision: "BLOCK",
+    rules: [{ when: { action: "deploy", environment: "test" }, decision: "ALLOW" }],
+  });
+  const guard = new ExecutionGuard({ policy, ledgerPath: tmpLedger() });
+  assert.equal(guard.simulate("deploy", null, "bot", "test"), Decision.ALLOW);
+  assert.equal(guard.explain("deploy", null, "bot", "prod").decision, Decision.BLOCK);
+  const allowed = guard.wrapAction({ action: "deploy", environment: "test" }, () => "ok");
+  const blocked = guard.wrapAction({ action: "deploy", environment: "prod" }, () => assert.fail());
+  assert.equal(await allowed(), "ok");
+  await assert.rejects(blocked(), SqubeBlockedError);
 });

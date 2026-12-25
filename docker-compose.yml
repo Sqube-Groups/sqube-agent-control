@@ -12,8 +12,8 @@ services:
     ports:
       - "127.0.0.1:8080:8080"
     environment:
-      # Agents send this in X-Sqube-Api-Key when posting events. Change it.
-      SQUBE_API_KEY: ${SQUBE_API_KEY:-change-me-ingest-key}
+      # Set a key before starting the demo or connecting agents.
+      SQUBE_API_KEY: ${SQUBE_API_KEY:-}
       # Set to 1 when serving over HTTPS behind a reverse proxy.
       SQUBE_COOKIE_SECURE: ${SQUBE_COOKIE_SECURE:-0}
       # Optional: auto-create user "admin" on first start (8+ characters).
@@ -32,7 +32,7 @@ services:
     command: []
     environment:
       SQUBE_CONTROL_PLANE_URL: http://control-plane:8080
-      SQUBE_API_KEY: ${SQUBE_API_KEY:-change-me-ingest-key}
+      SQUBE_API_KEY: ${SQUBE_API_KEY:-}
     volumes:
       - ./examples/python/docker_demo_agent.py:/app/docker_demo_agent.py:ro
       - demo-agent-data:/data
