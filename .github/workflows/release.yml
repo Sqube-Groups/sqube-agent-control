@@ -95,6 +95,25 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
 
+  github:
+    needs: [python, node, docker]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish release notes from the changelog
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          awk -v version="${GITHUB_REF_NAME#v}" '
+            /^## / { print_section = ($2 == version); next }
+            print_section { print }
+          ' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          test -s "$RUNNER_TEMP/notes.md"
+          gh release create "$GITHUB_REF_NAME" --verify-tag \
+            --title "Sqube Agent Control $GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"
+
   # crates.io publish disabled until a registry account/token is available.
   # rust:
   #   runs-on: ubuntu-latest
