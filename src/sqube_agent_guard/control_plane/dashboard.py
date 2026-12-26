@@ -1,6 +1,7 @@
 """Bounded, searchable dashboard queries. Legacy list endpoints keep their response shape."""
 
 from contextlib import closing
+import re
 import sqlite3
 from typing import Annotated, Literal
 
@@ -27,7 +28,11 @@ class PageQuery:
     def select(self, db, source, *, search, order, params=(), status=None, environment=None):
         # All SQL fragments are fixed by the caller. Only bound parameters come from the UI.
         where, args = [], list(params)
-        if self.q:
+        # Links to an individual review must never match a different row's action or name.
+        if "approval_id" in search and re.fullmatch(r"sq_apr_[a-f0-9]{12}", self.q):
+            where.append("approval_id=?")
+            args.append(self.q)
+        elif self.q:
             where.append(
                 "(" + " OR ".join(f"instr(lower({col}), lower(?)) > 0" for col in search) + ")"
             )
@@ -78,8 +83,9 @@ SELECT execution_id, agent_id, action, resource, decision, status, created_at FR
 
 _QUERIES = {
     "agents": dict(
-        source="SELECT agent_id, name, environment, status, runtime, policy_id, policy_version FROM agents",
-        search=("agent_id", "name", "environment", "policy_id", "runtime"),
+        source="""SELECT a.agent_id, a.name, environment, status, runtime, policy_id, policy_version,
+                         p.owner, p.reviewer FROM agents a LEFT JOIN agent_people p USING(agent_id)""",
+        search=("agent_id", "name", "environment", "policy_id", "runtime", "owner", "reviewer"),
         order=("name COLLATE NOCASE, agent_id", "name COLLATE NOCASE DESC, agent_id DESC"),
         environment="environment",
         status="status",
@@ -93,11 +99,22 @@ _QUERIES = {
         status="status",
     ),
     "approvals": dict(
-        source="""SELECT a.approval_id, a.execution_id, a.requested_at, a.expires_at, e.action, e.agent_id, e.resource
+        source="""SELECT a.approval_id, a.execution_id, a.requested_at, a.expires_at, e.action, e.agent_id, e.resource, p.owner, p.reviewer,
+                  CASE WHEN p.reviewer_id IS NULL THEN 'shared'
+                       WHEN p.reviewer_id=? THEN 'mine' ELSE 'others' END AS queue
                   FROM ledger.approval_requests a LEFT JOIN ledger.execution_records e USING(execution_id)
-                  WHERE a.status='PENDING'""",
-        search=("approval_id", "agent_id", "execution_id", "action", "resource"),
+                  LEFT JOIN agent_people p ON p.agent_id=e.agent_id WHERE a.status='PENDING'""",
+        search=(
+            "approval_id",
+            "agent_id",
+            "execution_id",
+            "action",
+            "resource",
+            "reviewer",
+            "owner",
+        ),
         order=("requested_at DESC, approval_id", "requested_at, approval_id"),
+        status="queue",
     ),
     "executions": dict(
         source=_EXECUTIONS,
@@ -106,11 +123,18 @@ _QUERIES = {
         status="status",
     ),
     "members": dict(
-        source="""SELECT u.username, m.role, m.created_at FROM team_members m
+        source="""SELECT u.username, u.email, m.role, m.created_at FROM team_members m
                   JOIN users u USING(user_id) WHERE m.team_id=?""",
         search=("username", "role"),
         order=("username COLLATE NOCASE, username", "username COLLATE NOCASE DESC, username DESC"),
         status="role",
+    ),
+    "deliveries": dict(
+        source="""SELECT id,created_at,agent_id,event,channel,destination,status,attempts,last_error,
+                  approval_id FROM review_deliveries""",
+        search=("agent_id", "event", "channel", "destination", "approval_id"),
+        order=("id DESC", "id"),
+        status="status",
     ),
     "audit": dict(
         source="""SELECT audit_id, created_at, actor_username, action, resource_type,

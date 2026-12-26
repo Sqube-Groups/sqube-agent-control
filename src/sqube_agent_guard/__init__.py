@@ -39,4 +39,4 @@ __all__ = [
     "SqubeInvalidStateTransitionError",
     "OtelEventSink",
 ]
-__version__ = "1.2.0a1"
+__version__ = "1.2.0a2"

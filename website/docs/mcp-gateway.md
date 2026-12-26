@@ -4,9 +4,9 @@ title: MCP permissions preview
 
 # Give each agent different permissions
 
-In the **v1.2.0a1 source preview**, one self-hosted server checks calls from multiple agents. An administrator can pause one agent or change its permissions while the other agents keep working.
+In the **v1.2.0a2 source preview**, one self-hosted server checks calls from multiple agents. An administrator can pause one agent or change its permissions while the other agents keep working.
 
-| Feature | v1.1.0 stable | v1.2.0a1 preview |
+| Feature | v1.1.0 stable | v1.2.0a2 preview |
 | --- | --- | --- |
 | Local Python and Node.js policies, CLI checks, approvals and ledger | Supported | Supported |
 | Docker dashboard and exported events | Supported | Supported |
@@ -20,10 +20,10 @@ Local SDKs can still run independently. Sending events to the dashboard alone do
 From the preview source directory, start a new instance with a dedicated volume.
 
 ```bash
-docker build -t sqube-agent-control:1.2.0a1 .
+docker build -t sqube-agent-control:1.2.0a2 .
 docker run -d --name sqube-mcp-preview \
   -p 127.0.0.1:8080:8080 -v sqube-mcp-preview-data:/data \
-  -e SQUBE_MCP_DEMO=1 sqube-agent-control:1.2.0a1
+  -e SQUBE_MCP_DEMO=1 sqube-agent-control:1.2.0a2
 ```
 
 For a Python-only installation, run `python -m pip install -e ".[gateway]"` from the preview checkout, then `SQUBE_MCP_DEMO=1 sqube-agent-guard serve --data-dir .sqube-preview --port 8080`.
@@ -45,7 +45,7 @@ The comparison never executes a tool. The built-in tools simulate results withou
 
 - Search the full list by agent name, ID or policy. Select an environment and access status, then sort the results. Filtering runs on the server before pagination.
 - Choose 10, 25, 50 or 100 rows. Use **View** to hide optional columns and switch to compact rows. These preferences stay in the current browser for this username and list.
-- **Administration** lets administrators create teams, add members, change dashboard roles and set up an OIDC provider. Viewers can read activity. Operators can also grant or deny pending requests. Administrators control the whole installation.
+- **Administration** lets administrators create teams, add members, change dashboard roles and set up an OIDC provider. Viewers can read activity. Operators can decide shared reviews and reviews assigned to them. See [people and notifications](./people-and-notifications.md). Administrators control the whole installation.
 - Teams share agents, policies and execution data. Use separate deployments for organizations that require isolation. Signing a user into a team does not bind an agent key to that team.
 - Search **Audit log** for key and permission changes. Use **Executions** for individual tool outcomes. Opening a record keeps the current list and filters in place.
 
@@ -58,6 +58,21 @@ For example, to require human approval for refunds across production, open **MCP
 The header checkbox selects only the current page. Individual selections carry across pages. Changing the search, environment, status or compared tool clears the selection. The review lists each agent’s current rule, proposed rule and effective decision after policy restrictions. Paused agents stay paused. Keys, other tool rules and attached policies stay untouched.
 
 Select **Apply** to save all changes together. If permissions or the tool catalog changed during review, refresh and repeat the selection. A failed validation writes no rules or audit entries. A successful update records an audit entry and closes outstanding reviews for each changed agent. Unchanged agents keep their pending reviews.
+
+## Connect any compatible MCP client
+
+Any application that supports MCP Streamable HTTP, preconfigured bearer headers and tool calls can use the gateway. Each agent needs a separate key. Connect the client to `https://agents.example.com/mcp` and set `Authorization: Bearer <agent-key>` in application code or a secret store. The machine ingest key and browser login serve separate purposes.
+
+The included `examples/python/mcp_client.py` uses a plain MCP client without a model or framework. For the built-in demo, issue a Support key under **MCP permissions → Manage**. In Bash, run the following commands on the Docker host. Keep the command running and decide the request under **Approvals**.
+
+```bash
+python -m pip install "mcp>=1.30,<2"
+read -rsp "Demo agent key " SQUBE_AGENT_KEY
+export SQUBE_AGENT_KEY
+python examples/python/mcp_client.py
+python examples/python/mcp_client.py issue_refund
+unset SQUBE_AGENT_KEY
+```
 
 ## Use two different frameworks
 

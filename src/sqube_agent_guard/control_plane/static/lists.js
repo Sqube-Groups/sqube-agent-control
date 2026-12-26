@@ -38,7 +38,7 @@ async function mountList(config) {
   const viewKey = `sqube.view.${currentUser?.username}.${id}`;
   const prefs = JSON.parse(localStorage.getItem(viewKey) || "{}");
   const queryKey = config.endpoint || id;
-  const query = queries.get(queryKey) || {page:1, page_size:prefs.size || 10, q:"", sort:"default", status:"", environment:""};
+  const query = queries.get(queryKey) || {page:1, page_size:prefs.size || 10, q:config.initialSearch || "", sort:"default", status:"", environment:""};
   queries.set(queryKey, query);
   const save = () => localStorage.setItem(viewKey, JSON.stringify(prefs));
   const root = document.createElement("section");

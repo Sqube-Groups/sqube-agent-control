@@ -20,7 +20,7 @@ async function renderAdmin(selected) {
     <button class="btn" id="create-team">New team</button>
     <button class="btn btn-primary" id="add-member">+ Add member</button></div></div>
     <select aria-label="Team" id="team">${options(teams.map(t=>[t.team_id,t.name]),selected || currentUser.team_id)}</select>
-    <p>Teams share the same agents and activity. Viewers can read, operators can also decide approvals, and administrators manage access across this server.</p>
+    <p>Teams share the same agents and activity. Viewers can read, operators can also decide shared and assigned reviews, and administrators manage access across this server.</p>
     <div id="members"></div></div>
     <div class="collection admin-section"><div class="heading"><h3>Single sign-on</h3>
     <button class="btn" id="sso-add">Add OIDC provider</button></div>
@@ -32,11 +32,15 @@ async function renderAdmin(selected) {
     const id = team.value;
     adminForm(member ? "Edit role" : "Add member",
       `<label>Username<input name="username" maxlength="100" required value="${escapeText(member?.username)}" ${member?"readonly":""}></label>
-      <label>Dashboard role<select name="role" required>
+      <label>Account email<input type="email" name="email" placeholder="person@example.com" value="${escapeText(member?.email)}"></label>
+      <label>Dashboard role<select name="role" required ${member?.username===currentUser.username?"disabled":""}>
         ${options([["viewer","Viewer"],["operator","Operator"],["administrator","Administrator"]],member?.role || "viewer")}</select></label>
       ${member ? "" : '<label>Initial password for a new account<input type="password" minlength="8" name="password" autocomplete="new-password"></label><p>Leave blank for an existing account.</p>'}
       <p>This role applies to the shared control plane.</p>`,
-      body => post("teams/"+encodeURIComponent(id)+"/members",body), () => renderAdmin(id));
+      body => {
+        if (!member && !body.email) delete body.email;
+        return post("teams/"+encodeURIComponent(id)+"/members",{...body,role:body.role || member.role});
+      }, () => renderAdmin(id));
   }
   team.onchange = async () => {
     const id = team.value;
@@ -46,9 +50,8 @@ async function renderAdmin(selected) {
       empty:"No members in this team.", placeholder:"Search members", alphabetical:true,
       allStatuses:"All roles", statusLabel:"Filter roles",
       status:[["viewer","Viewer"],["operator","Operator"],["administrator","Administrator"]],
-      columns:[["Username",field("username"),true],["Role",m=>badge(m.role),true],
-        ["Added",m=>timestamp(m.created_at)],["",(m,i)=>m.username===currentUser.username ?
-          "You" : `<button class="btn" data-member="${i}">Edit role</button>`,true]],
+      columns:[["Username",field("username"),true],["Role",m=>badge(m.role),true],["Email",field("email")],
+        ["Added",m=>timestamp(m.created_at)],["",(m,i)=>`<button class="btn" data-member="${i}">${m.username===currentUser.username?"Edit email":"Edit role"}</button>`,true]],
       onDraw(list,data) {
         list.root.querySelectorAll("[data-member]").forEach(b=> b.onclick = () => memberDialog(data.items[b.dataset.member]));
       }

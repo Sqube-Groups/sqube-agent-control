@@ -2,15 +2,20 @@
 
 Give each AI agent its own tool permissions. For the same refund request, Support can ask for approval, Finance can proceed and a reporting agent can be blocked.
 
+The Docker preview gives your organization one place to see who owns each agent, which tools it can use and who approves exceptions. Connect any MCP client that supports Streamable HTTP and bearer tokens. Sqube enforces the rules on calls routed through its gateway.
+
+![Compare how each agent handles the same refund tool](docs/screenshots/permissions.png)
+
 ## What each version supports
 
-| Capability | [v1.1.0 stable](https://github.com/Sqube-Groups/sqube-agent-control/releases/tag/v1.1.0) | v1.2.0a1 source preview |
+| Capability | [v1.1.0 stable](https://github.com/Sqube-Groups/sqube-agent-control/releases/tag/v1.1.0) | v1.2.0a2 source preview |
 |---|---|---|
 | Local SDK checks, policy testing, approvals and ledger | Yes | Yes |
 | Docker dashboard and event ingestion | Yes | Yes |
 | Central MCP checks using a separate key per agent | No | Opt in |
 | Compare rules, edit up to 100 agents at once, pause access and rotate keys | No | Yes |
 | Search, pagination, saved table views and team role editor | No | Yes |
+| Named reviewers, owner emails and signed approval webhooks | No | Yes |
 
 The preview keeps existing SDK checks in place. The new Python server can enforce permissions on MCP calls from multiple frameworks. Node.js and Rust stay at their existing versions. Keep direct service credentials away from agents that must go through Sqube.
 
@@ -19,14 +24,53 @@ The preview keeps existing SDK checks in place. The new Python server can enforc
 From this preview source tree, run the demo with a separate volume.
 
 ```bash
-docker build -t sqube-agent-control:1.2.0a1 .
+docker build -t sqube-agent-control:1.2.0a2 .
 docker run -d --name sqube-mcp-preview -p 127.0.0.1:8080:8080 \
-  -v sqube-mcp-preview-data:/data -e SQUBE_MCP_DEMO=1 sqube-agent-control:1.2.0a1
+  -v sqube-mcp-preview-data:/data -e SQUBE_MCP_DEMO=1 sqube-agent-control:1.2.0a2
 ```
 
 Open [setup](http://127.0.0.1:8080/setup) and create an administrator. Choose **MCP permissions → Load sample agents**. Compare `issue_refund`, then open **Manage** to change a rule. The demo makes no real refunds.
 
 See the [gateway guide](website/docs/mcp-gateway.md) for the OpenAI Agents SDK and LangGraph walkthrough, deployment limits and key management.
+
+For a framework-independent integration, try the [plain Python MCP client](examples/python/mcp_client.py).
+
+## Dashboard tour
+
+These screenshots use sample agents, simulated refunds and local test receivers.
+
+### Who owns each agent?
+
+Add accounts in **Administration**, then open **Agents → Assign people**. An owner can receive the outcome by email. A named reviewer is the only person who can grant or deny the request. Leave the reviewer blank to share the queue with operators and administrators.
+
+![Agent directory with owners, reviewers, runtimes and pagination](docs/screenshots/people.png)
+
+| Choose which tools require approval | Assign people and email preferences |
+| --- | --- |
+| ![Support tool permissions](docs/screenshots/tools.png) | ![Support owner and reviewer](docs/screenshots/assignment.png) |
+
+### What happens when Support asks for a refund?
+
+The reviewer can follow an email link, sign in and decide the request in **Approvals → My reviews**. Opening the link leaves the request pending.
+
+![Four pending refund requests with Grant and Deny controls](docs/screenshots/my-reviews.png)
+
+Administrators can check email configuration, register signed webhooks for one agent or the organization, and track delivery attempts in **Notifications**. Follow the [email and webhook setup guide](website/docs/people-and-notifications.md) to connect your own receivers.
+
+![Email settings, signed webhook and delivery history](docs/screenshots/notifications.png)
+
+<details>
+<summary>See the activity overview, bulk changes, custom columns and mobile view</summary>
+
+![Recent executions and decisions in dark mode](docs/screenshots/overview.png)
+
+| Preview a change across agents | Choose visible columns |
+| --- | --- |
+| ![Bulk rule preview](docs/screenshots/bulk-edit.png) | ![Table preferences](docs/screenshots/customize.png) |
+
+![Support permissions on mobile](docs/screenshots/mobile.png)
+
+</details>
 
 ## Try a support agent policy
 

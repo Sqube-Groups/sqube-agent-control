@@ -6,7 +6,7 @@ Evaluate deterministic policy (`ALLOW` / `BLOCK` / `REQUIRE_APPROVAL`), optional
 
 ## Gateway preview
 
-Version 1.2.0a1 keeps local SDK checks and adds an optional MCP gateway for per-agent permissions. Install the preview wheel with its `[gateway]` extra or run the preview Docker build. Start the server with `SQUBE_MCP_DEMO=1` for simulated tools. Leaving gateway settings unset keeps the regular dashboard and SDK behavior.
+Version 1.2.0a2 keeps local SDK checks and adds an optional MCP gateway for per-agent permissions. Install the preview wheel with its `[gateway]` extra or run the preview Docker build. Start the server with `SQUBE_MCP_DEMO=1` for simulated tools. Leaving gateway settings unset keeps the regular dashboard and SDK behavior.
 
 ## Install
 

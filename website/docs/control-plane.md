@@ -7,7 +7,7 @@ title: Control plane
 
 The **control plane** provides fleet visibility and administration. The **execution kernel** (SDK + local ledger) remains the runtime data plane and works without the control plane.
 
-The [v1.2.0a1 preview](./mcp-gateway.md) also checks tool calls routed through an optional MCP gateway. The v1.1.0 image supports local SDK checks and event ingestion. Build the preview source to use central tool permissions.
+The [v1.2.0a2 preview](./mcp-gateway.md) also checks tool calls routed through an optional MCP gateway. The v1.1.0 image supports local SDK checks and event ingestion. Build the preview source to use central tool permissions.
 
 ## Run locally
 
@@ -34,6 +34,8 @@ export SQUBE_API_KEY=your-ingest-key   # required once human auth is enabled
 SDKs POST batched events to `POST /api/v1/events/batch`. Export failures do not block local authorized execution.
 
 See [Control plane authentication](./control-plane-auth) and [Event ingestion](./event-ingestion).
+
+See [people and notifications](./people-and-notifications.md) for named reviewers, team selection, SMTP and signed webhook subscriptions.
 
 ## API surface
 

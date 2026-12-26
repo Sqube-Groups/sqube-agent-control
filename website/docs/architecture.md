@@ -7,7 +7,7 @@ title: Architecture
 
 Sqube separates **control plane**, **runtime data plane**, and **observability**.
 
-The [v1.2.0a1 preview](./mcp-gateway.md) also checks tool calls routed through an optional MCP gateway. The v1.1.0 image supports local SDK checks and event ingestion. Build the preview source to use central tool permissions.
+The [v1.2.0a2 preview](./mcp-gateway.md) also checks tool calls routed through an optional MCP gateway. The v1.1.0 image supports local SDK checks and event ingestion. Build the preview source to use central tool permissions.
 
 ## Product loop
 

@@ -9,7 +9,7 @@ function addAgent(list) {
     <label>Display name<input name="name" placeholder="Customer support" required maxlength="100"></label>
     <label>Agent ID<input name="agent_id" placeholder="support" pattern="[A-Za-z0-9_][A-Za-z0-9_.\\-]{0,63}" maxlength="64" required></label>
     <label>Environment<input name="environment" placeholder="production" maxlength="64"></label>
-    <label>Runtime<input name="runtime" placeholder="OpenAI Agents SDK" maxlength="64"></label>
+    <label>Runtime<input name="runtime" placeholder="Custom service, Python, Node.js…" maxlength="64"></label>
     <p>New agents start with every MCP tool blocked.</p>
     <button class="btn btn-primary">Add agent</button></form>`);
   dialog.querySelector("form").onsubmit = async e => {
@@ -69,8 +69,8 @@ async function renderGateway() {
       if (select) select.onchange = () => { comparedTool = select.value; selected.clear(); list.redraw(); };
       list.find("#add").onclick = () => addAgent(list);
       list.find("#connect").onclick = () => openPanel("Connect an agent",`
-        <p>Use Streamable HTTP and send the agent’s key in the Authorization header.</p>
-        <code>${escapeText(location.origin)}/mcp</code>
+        <p>Any agent that supports MCP Streamable HTTP and custom headers can connect. Send its key in the Authorization header.</p>
+        <code>${escapeText(location.origin)}/mcp</code><p><code>Authorization: Bearer &lt;agent-key&gt;</code></p>
         <p>Open Manage to issue a separate key for each agent. Keep keys in your application’s secret store.</p>
         <p>${mode==="demo" ? "Demo tools only simulate actions. No customer data changes." : "Only calls routed through this gateway are checked."}</p>`);
     },
@@ -111,7 +111,8 @@ function editAgent(list, data, agent) {
       <div id="tool-list"></div>
       <div class="actions"><button class="btn btn-primary" data-edit="permissions" disabled>Save changes</button>
       <span id="changes" role="status">New tools start blocked.</span></div>` : "<p>No tools available.</p>"}
-    <hr><h3>Agent access</h3>
+    <hr><div class="heading"><h3>Agent access</h3>
+    <button class="btn" data-assignment>Assign people</button></div>
     <p>Pausing stops new calls and pending reviews. Already running actions may finish.</p>
     <div class="actions"><button class="btn" data-edit="issue">${agent.has_key ? "Rotate" : "Issue"} key</button>
       <button class="btn" data-edit="${agent.paused ? "resume" : "pause"}">${agent.paused ? "Resume" : "Pause"}</button>
@@ -121,6 +122,7 @@ function editAgent(list, data, agent) {
   let dirty = false, busy = false;
   const canDiscard = () => !dirty || confirm("Discard unsaved tool changes?");
   dialog.oncancel = e => { if (busy || !canDiscard()) e.preventDefault(); };
+  find("[data-assignment]").onclick = () => assignPeople(list,agent.agent_id);
   function reflect() {
     const n = tools.filter(t => draft[t.name] !== agent.permissions[t.name]).length;
     dirty = n > 0;

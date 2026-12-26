@@ -229,3 +229,15 @@ form .btn,.btn-block { width:100%; }
   .results thead:has(input[type=checkbox]) th { display:none; }
   .results thead:has(input[type=checkbox]) th:first-child { display:block; padding:0; border:none; }
 }
+
+.routing-note,.admin-section pre {
+  color:var(--muted); background:var(--soft); border:1px solid var(--border);
+  border-radius:8px; margin:16px 0; padding:12px; font-size:13px; overflow-wrap:anywhere; white-space:pre-wrap;
+}
+.delivery-summary { display:flex; gap:12px 32px; flex-wrap:wrap; font-size:13px; color:var(--muted); }
+.delivery-summary strong { color:var(--ink); margin-left:5px; overflow-wrap:anywhere; }
+.admin-section summary { color:var(--accent); margin-top:16px; font-size:13px; cursor:pointer; }
+.badge-delivered,.badge-configured { color:var(--good); background:var(--tint); }
+.badge-queued,.badge-skipped,.badge-not_configured { color:var(--warn); }
+.assignment label.check { align-items:flex-start; }
+.assignment label.check input { flex-shrink:0; margin-top:3px; }

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+from contextlib import asynccontextmanager, nullcontext
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -20,7 +21,17 @@ from sqube_agent_guard.control_plane.access import (
     require_csrf,
     require_principal,
 )
-from sqube_agent_guard.control_plane.cookies import SESSION_COOKIE, clear_session_cookie, set_session_cookie
+from sqube_agent_guard.control_plane.assignments import (
+    annotate_reviews,
+    authorize_decision,
+    install_assignments,
+)
+from sqube_agent_guard.control_plane.notifications import Notifications, validate_email
+from sqube_agent_guard.control_plane.cookies import (
+    SESSION_COOKIE,
+    clear_session_cookie,
+    set_session_cookie,
+)
 from sqube_agent_guard.control_plane.dashboard import PageQuery, dashboard_page
 from sqube_agent_guard.control_plane.identity import IdentityStore
 from sqube_agent_guard.control_plane.models import AgentRegistration, PolicyRegistration
@@ -66,6 +77,11 @@ class WebhookDestinationBody(BaseModel):
     url: str
     secret: str
     event_types: list[str]
+    agent_id: str | None = None
+
+
+class WebhookSwitch(BaseModel):
+    enabled: bool
 
 
 class LoginBody(BaseModel):
@@ -81,11 +97,16 @@ class SetupBody(BaseModel):
     team_name: str = "Default team"
 
 
+class TeamSelection(BaseModel):
+    team_id: str
+
+
 class TeamBody(BaseModel):
     name: str
 
 
 class TeamMemberBody(BaseModel):
+    email: str | None = None
     username: str
     role: str
     password: str | None = None
@@ -117,8 +138,17 @@ def create_app(store: ControlPlaneStore) -> FastAPI:
         except ImportError as exc:
             raise RuntimeError("Install sqube-agent-guard[gateway] to enable MCP") from exc
         gateway = Gateway(store, upstream)
-    app = FastAPI(title="Sqube Control Plane", version=__version__,
-                  lifespan=gateway.lifespan if gateway else None)
+    notifications = Notifications(store)
+
+    @asynccontextmanager
+    async def lifespan(app):
+        async with gateway.lifespan(app) if gateway else nullcontext():
+            with notifications.running():
+                yield
+
+    app = FastAPI(title="Sqube Control Plane", version=__version__, lifespan=lifespan)
+    app.state.notifications = notifications
+    install_assignments(app, store)
     if gateway:
         gateway.install(app)
     else:
@@ -158,7 +188,7 @@ def create_app(store: ControlPlaneStore) -> FastAPI:
             user = identity.setup_initial_admin(
                 body.username,
                 body.password,
-                email=body.email,
+                email=validate_email(body.email or "") or None,
                 team_name=body.team_name,
             )
         except ValueError as exc:
@@ -186,6 +216,8 @@ def create_app(store: ControlPlaneStore) -> FastAPI:
         if not teams and not user["is_platform_admin"]:
             raise HTTPException(status_code=403, detail="user has no team membership")
         team_id = body.team_id or (teams[0]["team_id"] if teams else "sq_team_default")
+        if body.team_id and not any(t["team_id"] == team_id for t in teams):
+            raise HTTPException(403, detail="Not a member of this team")
         old_sid = request.cookies.get(SESSION_COOKIE)
         if old_sid:
             identity.delete_session(old_sid)
@@ -214,6 +246,28 @@ def create_app(store: ControlPlaneStore) -> FastAPI:
             identity.audit(None, None, None, "auth.logout", "session", sid, {})
         clear_session_cookie(response)
         return {"status": "logged_out"}
+
+    @app.post("/api/v1/auth/team")
+    def select_team(
+        body: TeamSelection, principal: RequireViewer, request: Request, response: Response
+    ):
+        require_csrf(request, principal)
+        teams = store.identity.user_teams(principal.user_id)
+        if not any(t["team_id"] == body.team_id for t in teams):
+            raise HTTPException(403, detail="Not a member of this team")
+        session = store.identity.create_session(principal.user_id, body.team_id)
+        store.identity.delete_session(principal.session_id)
+        set_session_cookie(response, session["session_id"])
+        store.identity.audit(
+            body.team_id,
+            principal.user_id,
+            principal.username,
+            "auth.team_selected",
+            "team",
+            body.team_id,
+            {},
+        )
+        return {"team_id": body.team_id}
 
     @app.get("/api/v1/auth/me")
     def auth_me(
@@ -306,16 +360,16 @@ def create_app(store: ControlPlaneStore) -> FastAPI:
 
     @app.get("/api/v1/dashboard/{collection}")
     def dashboard(
-        collection: Literal["agents", "policies", "executions", "approvals", "audit"],
+        collection: Literal["agents", "policies", "executions", "approvals", "audit", "deliveries"],
         principal: RequireViewer,
         query: Annotated[PageQuery, Depends()],
     ) -> dict:
-        if collection == "audit" and not principal.has_role(Role.ADMINISTRATOR):
+        if collection in {"audit", "deliveries"} and not principal.has_role(Role.ADMINISTRATOR):
             raise HTTPException(403, detail="Administrator access required")
-        result = dashboard_page(store, collection, query)
-        if collection == "approvals" and gateway and principal.has_role(Role.OPERATOR):
-            for item in result["items"]:
-                item["review"] = gateway.previews.get(item["approval_id"])
+        params = (principal.user_id,) if collection == "approvals" else ()
+        result = dashboard_page(store, collection, query, params)
+        if collection == "approvals":
+            annotate_reviews(store, result["items"], principal, gateway)
         return result
 
     @app.get("/api/v1/dashboard/teams/{team_id}/members")
@@ -442,10 +496,9 @@ def create_app(store: ControlPlaneStore) -> FastAPI:
                     "agent_id": ex.get("agent_id"),
                     "action": ex.get("action"),
                     "resource": ex.get("resource"),
-                    "review": (gateway.previews.get(item.approval_id)
-                               if gateway and principal.has_role(Role.OPERATOR) else None),
                 }
             )
+        annotate_reviews(store, out, principal, gateway)
         return out
 
     @app.post("/api/v1/approvals/{approval_id}/grant")
@@ -461,7 +514,8 @@ def create_app(store: ControlPlaneStore) -> FastAPI:
         now = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
         decided_by = principal.username or "operator"
         try:
-            execution_id = store.ledger.grant_approval(approval_id, decided_by, now)
+            with authorize_decision(store, approval_id, principal):
+                execution_id = store.ledger.grant_approval(approval_id, decided_by, now)
         except SqubeApprovalError as exc:
             raise HTTPException(409, detail=exc.reason) from exc
         store.identity.audit(
@@ -489,7 +543,8 @@ def create_app(store: ControlPlaneStore) -> FastAPI:
         decided_by = principal.username or "operator"
         reason = body.reason or "denied"
         try:
-            execution_id = store.ledger.deny_approval(approval_id, decided_by, reason, now)
+            with authorize_decision(store, approval_id, principal):
+                execution_id = store.ledger.deny_approval(approval_id, decided_by, reason, now)
         except SqubeApprovalError as exc:
             raise HTTPException(409, detail=exc.reason) from exc
         store.identity.audit(
@@ -551,7 +606,12 @@ def create_app(store: ControlPlaneStore) -> FastAPI:
         request: Request,
     ) -> dict[str, object]:
         require_csrf(request, principal)
-        dest = store.webhooks.add_destination(body.url, body.secret, body.event_types)
+        try:
+            dest = store.webhooks.add_destination(
+                body.url, body.secret, body.event_types, body.agent_id
+            )
+        except ValueError as exc:
+            raise HTTPException(400, detail=str(exc)) from exc
         store.identity.audit(
             principal.team_id,
             principal.user_id,
@@ -559,7 +619,7 @@ def create_app(store: ControlPlaneStore) -> FastAPI:
             "webhook.created",
             "webhook",
             dest.get("destination_id"),
-            {"url": body.url, "event_types": body.event_types},
+            {"agent_id": body.agent_id, "event_types": body.event_types},
         )
         return {k: v for k, v in dest.items() if k != "secret"}
 
@@ -567,14 +627,38 @@ def create_app(store: ControlPlaneStore) -> FastAPI:
     def list_webhooks(principal: RequireAdmin) -> list[dict[str, object]]:
         return store.webhooks.list_destinations()
 
+    @app.patch("/api/v1/webhooks/destinations/{destination_id}")
+    def toggle_webhook(
+        destination_id: str, body: WebhookSwitch, principal: RequireAdmin, request: Request
+    ):
+        require_csrf(request, principal)
+        if not store.webhooks.set_enabled(destination_id, body.enabled):
+            raise HTTPException(404, detail="Webhook not found")
+        store.identity.audit(
+            principal.team_id,
+            principal.user_id,
+            principal.username,
+            "webhook.enabled" if body.enabled else "webhook.disabled",
+            "webhook",
+            destination_id,
+            {},
+        )
+        return {"enabled": body.enabled}
+
+    @app.get("/api/v1/admin/notifications")
+    def notification_config(principal: RequireAdmin):
+        return {
+            "smtp_ready": notifications.mail.ready,
+            "public_url": notifications.mail.base,
+            "timeout": gateway.timeout if gateway else None,
+        }
+
     @app.get("/api/v1/admin/teams")
     def list_teams(principal: RequireAdmin) -> list[dict[str, Any]]:
         return store.identity.list_teams()
 
     @app.post("/api/v1/admin/teams")
-    def create_team(
-        body: TeamBody, principal: RequireAdmin, request: Request
-    ) -> dict[str, Any]:
+    def create_team(body: TeamBody, principal: RequireAdmin, request: Request) -> dict[str, Any]:
         require_csrf(request, principal)
         return store.identity.create_team(body.name, _actor(principal))
 
@@ -592,7 +676,12 @@ def create_app(store: ControlPlaneStore) -> FastAPI:
         require_csrf(request, principal)
         try:
             return store.identity.add_team_member(
-                team_id, body.username, body.role, body.password, _actor(principal)
+                team_id,
+                body.username,
+                body.role,
+                body.password,
+                _actor(principal),
+                email=validate_email(body.email.strip()) if body.email is not None else None,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc

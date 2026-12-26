@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from sqube_agent_guard.control_plane.assignments import SCHEMA as ASSIGNMENT_SCHEMA
 from sqube_agent_guard.control_plane.event_bus import EventBus
 from sqube_agent_guard.control_plane.identity import IdentityStore
 from sqube_agent_guard.control_plane.models import AgentRegistration, PolicyRegistration
@@ -93,6 +94,7 @@ class ControlPlaneStore:
         self.webhooks = WebhookStore(self._conn)
         self.identity = IdentityStore(self._conn)
         self.identity.ensure_bootstrap()
+        self._conn.executescript(ASSIGNMENT_SCHEMA)
 
     @property
     def ledger(self) -> SQLiteExecutionStore:

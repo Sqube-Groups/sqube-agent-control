@@ -220,9 +220,7 @@ class IdentityStore:
         rows = self._conn.execute("SELECT * FROM teams ORDER BY created_at").fetchall()
         return [dict(r) for r in rows]
 
-    def provision_sso_user(
-        self, username: str, email: str | None, team_id: str, role: str
-    ) -> str:
+    def provision_sso_user(self, username: str, email: str | None, team_id: str, role: str) -> str:
         now = _utc_now()
         row = self._conn.execute(
             "SELECT user_id FROM users WHERE username=?", (username,)
@@ -236,8 +234,9 @@ class IdentityStore:
                 "is_platform_admin, created_at) VALUES (?,?,?,?,?,?,?)",
                 (user_id, username, email, username, None, 0, now),
             )
+        # The provider default applies at first sign-in. Keep administrator-assigned roles.
         self._conn.execute(
-            "INSERT OR REPLACE INTO team_members (team_id, user_id, role, created_at) "
+            "INSERT OR IGNORE INTO team_members (team_id, user_id, role, created_at) "
             "VALUES (?,?,?,?)",
             (team_id, user_id, role, now),
         )
@@ -245,15 +244,41 @@ class IdentityStore:
         return user_id
 
     def add_team_member(
-        self, team_id: str, username: str, role: str, password: str | None, actor: dict[str, Any]
+        self,
+        team_id: str,
+        username: str,
+        role: str,
+        password: str | None,
+        actor: dict[str, Any],
+        *,
+        email: str | None = None,
     ) -> dict[str, Any]:
         role_enum = parse_role(role)
         now = _utc_now()
         existing = self._conn.execute(
             "SELECT user_id FROM users WHERE username = ?", (username,)
         ).fetchone()
+        if not self._conn.execute("SELECT 1 FROM teams WHERE team_id=?", (team_id,)).fetchone():
+            raise ValueError("unknown team")
         if existing:
             user_id = existing[0]
+            if (
+                role_enum == Role.VIEWER
+                and self._conn.execute(
+                    """SELECT 1 FROM agent_assignment r JOIN users u ON u.user_id=r.reviewer_id
+                   WHERE r.reviewer_id=? AND u.is_platform_admin=0 AND NOT EXISTS
+                   (SELECT 1 FROM team_members WHERE user_id=? AND team_id<>?
+                   AND role IN ('operator','administrator'))""",
+                    (user_id, user_id, team_id),
+                ).fetchone()
+            ):
+                raise ValueError(
+                    "Reassign this account’s agent reviews before removing operator access."
+                )
+            if email is not None:
+                self._conn.execute(
+                    "UPDATE users SET email=? WHERE user_id=?", (email or None, user_id)
+                )
         else:
             if not password:
                 raise ValueError("password required for new user")
@@ -261,7 +286,7 @@ class IdentityStore:
             self._conn.execute(
                 "INSERT INTO users (user_id, username, email, display_name, password_hash, "
                 "is_platform_admin, created_at) VALUES (?,?,?,?,?,?,?)",
-                (user_id, username, None, username, _hash_password(password), 0, now),
+                (user_id, username, email or None, username, _hash_password(password), 0, now),
             )
         self._conn.execute(
             "INSERT OR REPLACE INTO team_members (team_id, user_id, role, created_at) "

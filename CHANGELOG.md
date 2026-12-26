@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.0a2 (source preview)
+
+- Assign human owners and designated reviewers to registered agents. Only the designated reviewer can grant or deny an assigned request through the server.
+- Filter approvals by reviewer, change active team, and follow sign-in links to individual requests or execution records.
+- Configure SMTP and signed webhooks for one agent or all agents. Monitor delivery status and retries. See [people and notifications](website/docs/people-and-notifications.md).
+- Try a [plain MCP client](examples/python/mcp_client.py) without an agent framework. The README includes screenshots from a working demo.
+
 ## 1.2.0a1 (source preview)
 
 - Keep the v1.1 SDK and add an optional MCP tool gateway to the Python server and Docker image. Separate agent keys, tool discovery, direct calls, human review, key rotation and revocation share the same rules.

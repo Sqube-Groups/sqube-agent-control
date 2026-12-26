@@ -5,7 +5,7 @@ title: Control plane authentication
 
 # Control plane authentication
 
-The Sqube control plane separates **human operators** (browser session) from **machine agents** (API key for event ingest only).
+People sign in through browser sessions. Machines export events with an ingest key. The optional gateway uses a separate bearer key for each agent.
 
 ## First-time setup (recommended)
 
@@ -35,10 +35,10 @@ When any user exists, **anonymous API access is disabled**.
 | Role | Capabilities |
 |------|----------------|
 | **viewer** | Read agents, executions, policies, overview, approvals list, SSE |
-| **operator** | viewer + grant/deny approvals |
+| **operator** | viewer + decide shared and personally assigned approvals |
 | **administrator** | operator + register agents/policies, webhooks, teams, SSO config |
 
-Approvals still flow through the **local ledger** APIs; the dashboard cannot bypass execution invariants.
+See [people and notifications](./people-and-notifications.md) for owner, reviewer and active team settings. Only the named reviewer can decide an assigned request, even when other administrators are signed in.
 
 ## Browser sessions
 

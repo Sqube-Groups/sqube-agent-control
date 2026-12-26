@@ -84,6 +84,8 @@ function startEventStream() {
     "approval.granted",
     "approval.denied",
     "agent.registered",
+    "agent.assigned",
+    "approval.expired",
     "policy.changed",
   ].forEach((t) => eventSource.addEventListener(t, scheduleRefresh));
 }
@@ -163,9 +165,13 @@ content.addEventListener("click", async e => {
   const link = e.target.closest("[data-exec]");
   if (!link) return;
   e.preventDefault();
+  await showExecution(link.dataset.exec);
+});
+
+async function showExecution(id) {
   const panel = openPanel("Execution details", "<p>Loading events…</p>", true);
   try {
-    const detail = await api(`/api/v1/executions/${encodeURIComponent(link.dataset.exec)}`);
+    const detail = await api(`/api/v1/executions/${encodeURIComponent(id)}`);
     const row = detail.execution;
     panel.querySelector("p").outerHTML = `
       <code>${escapeText(row.execution_id)}</code>
@@ -175,16 +181,25 @@ content.addEventListener("click", async e => {
       <p>Root · ${escapeText(row.root_execution_id || "—")}</p><h3>Events</h3>
       ${table(["Time","Type","Actor"], detail.events.map(ev => [timestamp(ev.timestamp),escapeText(ev.event_type),escapeText(ev.actor)]))}`;
   } catch (err) { formError(panel,err); }
-});
+}
 
 function renderAgents() {
+  const admin = currentUser?.role === "administrator";
   return mountList({
-    id:"agents", agents:true, title:"Agents", subtitle:"Registered agents and their assigned policies.",
+    id:"agents", agents:true, title:"Agents", subtitle:"Find the person responsible for each agent and who can approve its requests.",
     actions:currentUser?.role === "administrator" ? '<button class="btn btn-primary" id="add">+ Add agent</button>' : "",
-    placeholder:"Search agents or policies", empty:"No agents registered",
+    placeholder:"Search agents, people or policies", empty:"No agents registered",
     status:[["active","Active"],["inactive","Inactive"]],
-    columns:[["Agent",agentCell,true],["Environment",field("environment")],["Runtime",field("runtime")],statusColumn,["Policy",attached]],
-    onDraw(list) { if (list.find("#add")) list.find("#add").onclick = () => addAgent(list); }
+    columns:[["Agent",agentCell,true],["Environment",field("environment")],["Owner",field("owner")],
+      ["Reviewer",a=>escapeText(a.reviewer || "Shared queue")],["Runtime",field("runtime")],statusColumn,["Policy",attached],
+      ...(admin ? [["",(_,i)=>`<button class="btn" data-people="${i}">Assign people</button>`,true]] : [])],
+    onDraw(list,data) {
+      if (admin) {
+        list.find("#add").onclick = () => addAgent(list);
+        list.root.querySelectorAll("[data-people]").forEach(b => b.onclick = () =>
+          assignPeople(list,data.items[b.dataset.people].agent_id));
+      }
+    }
   });
 }
 function renderExecutions() {
@@ -196,15 +211,17 @@ function renderExecutions() {
       ["Decision",row=>badge(row.decision)],statusColumn,["Created",row=>timestamp(row.created_at)]]
   });
 }
-function renderApprovals() {
+function renderApprovals(initialSearch = "") {
   const operator = ["operator","administrator"].includes(currentUser?.role);
   return mountList({
-    id:"approvals", title:"Approvals", subtitle:"Review pending requests before they expire.",
-    placeholder:"Search agents, actions or IDs", empty:"No requests waiting for approval",
+    id:"approvals", title:"Approvals", subtitle:"Decide requests assigned to you or open to the shared queue.",
+    placeholder:"Search agents, people or IDs", empty:"No requests waiting for approval",initialSearch,
+    statusLabel:"Review queue",allStatuses:"All reviews",
+    status:[["mine","My reviews"],["shared","Shared queue"],["others","Assigned to others"]],
     columns:[["Agent", field("agent_id"),true],["Action",field("action"),true],["Execution",execLink],
-      ["Review fields",field("review"),true],["Expires",row=>timestamp(row.expires_at)],
-      ...(operator ? [["Decision",(_,i)=>`<div class="actions"><button class="btn btn-primary" data-grant="${i}">Grant</button>
-        <button class="btn danger" data-deny="${i}">Deny</button></div>`,true]] : [])],
+      ["Reviewer",r=>escapeText(r.reviewer || "Shared queue"),true],["Review fields",field("review"),true],["Expires",row=>timestamp(row.expires_at)],
+      ...(operator ? [["Decision",(r,i)=>r.can_decide ? `<div class="actions"><button class="btn btn-primary" data-grant="${i}">Grant</button>
+        <button class="btn danger" data-deny="${i}">Deny</button></div>` : badge("Assigned"),true]] : [])],
     onDraw(list,data) {
       list.root.querySelectorAll("[data-grant],[data-deny]").forEach(b => b.onclick = async () => {
         const op = b.hasAttribute("data-grant") ? "grant" : "deny";
@@ -236,7 +253,7 @@ function renderAudit() {
   });
 }
 const views = {overview:renderOverview, agents:renderAgents, gateway:renderGateway, executions:renderExecutions,
-  approvals:renderApprovals, policies:renderPolicies, audit:renderAudit, admin:renderAdmin};
+  notifications:renderNotifications, approvals:renderApprovals, policies:renderPolicies, audit:renderAudit, admin:renderAdmin};
 const menu = document.getElementById("menu");
 function toggleMenu(open) {
   document.body.classList.toggle("menu-open",open);
@@ -245,7 +262,7 @@ function toggleMenu(open) {
 menu.onclick = () => toggleMenu(!document.body.classList.contains("menu-open"));
 document.addEventListener("keydown", e => { if (e.key==="Escape") toggleMenu(false); });
 
-async function load(view) {
+async function load(view, initialSearch) {
   toggleMenu(false);
   activeList = null;
   currentView = view;
@@ -254,12 +271,39 @@ async function load(view) {
     if (b.dataset.view === view) document.getElementById("crumb").textContent = b.textContent;
   });
   try {
-    await views[view]();
+    await views[view](initialSearch);
   } catch (err) {
     if (view === currentView) content.innerHTML = `<p class="error">${escapeText(err.message)}</p>`;
   }
 }
+function saveNoticeLink() {
+  const link = location.hash.match(/^#(approval|execution)=([A-Za-z0-9_.-]{1,150})$/);
+  if (!link) return;
+  sessionStorage.setItem("sqube_notice", link[0]);
+  history.replaceState(null, "", location.pathname);
+}
+
+async function openNotice() {
+  saveNoticeLink();
+  const link = sessionStorage.getItem("sqube_notice");
+  sessionStorage.removeItem("sqube_notice");
+  if (!link) return false;
+  const [kind,id] = link.split("=");
+  if (kind==="#approval") {
+    queries.delete("approvals");
+    await load("approvals",id);
+    if (currentView === "approvals" && activeList) {
+      if (activeList?.find("[data-clear]")) activeList.notice("This request is no longer pending.");
+    }
+  } else {
+    await load("executions");
+    await showExecution(id);
+  }
+  return true;
+}
+
 async function bootstrap() {
+  saveNoticeLink();
   const cfg = await fetch("/api/v1/auth/config").then((r) => r.json());
   if (cfg.setup_required) {
     window.location.href = "/setup";
@@ -280,8 +324,31 @@ async function bootstrap() {
     }
     document.querySelector('[data-view="gateway"]').classList.toggle("hidden", currentUser.role !== "administrator");
     document.querySelector('[data-view="audit"]').classList.toggle("hidden", currentUser.role !== "administrator");
+    document.querySelector('[data-view="notifications"]').classList.toggle("hidden", currentUser.role !== "administrator");
     const team = currentUser.teams?.find(t => t.team_id === currentUser.team_id);
-    if (team) document.getElementById("workspace-name").textContent = team.name;
+    const workspace = document.getElementById("workspace-name");
+    if (team) workspace.textContent = team.name;
+    if (currentUser.teams?.length > 1) {
+      const select = document.createElement("select");
+      select.setAttribute("aria-label","Active team");
+      select.innerHTML = options(currentUser.teams.map(t=>[t.team_id,t.name+" · "+t.role]),currentUser.team_id);
+      workspace.replaceChildren(select);
+      select.onchange = async () => {
+        select.disabled=true;
+        try {
+          await api("/api/v1/auth/team",{method:"POST",body:JSON.stringify({team_id:select.value})});
+          if (currentView==="approvals") {
+            const id=activeList?.query.q;
+            if (/^sq_apr_[a-f0-9]{12}$/.test(id)) sessionStorage.setItem("sqube_notice","#approval="+id);
+          }
+          location.reload();
+        } catch(err) {
+          select.disabled=false;
+          select.value=currentUser.team_id;
+          alert(err.message);
+        }
+      };
+    }
     const adminBtn = document.querySelector('[data-view="admin"]');
     if (adminBtn) {
       adminBtn.classList.toggle("hidden", currentUser.role !== "administrator");
@@ -299,7 +366,8 @@ async function bootstrap() {
       window.location.replace("/login");
     };
   }
-  await load("overview");
+  if (!await openNotice()) await load("overview");
+  window.addEventListener("hashchange", openNotice);
   startEventStream();
 }
 
