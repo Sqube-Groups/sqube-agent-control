@@ -1,11 +1,16 @@
 # Changelog
 
-## 1.2.0a2 (source preview)
+## 1.2.0a2
+
+This alpha includes the per-agent MCP gateway, bulk permissions editor and paginated dashboard from the first preview. Node.js and Rust stay at their existing versions.
+
+- Install with `pip install 'sqube-agent-guard[gateway]==1.2.0a2'` or use `ghcr.io/sqube-groups/sqube-agent-control:1.2.0a2`.
+- [Docker demo and dashboard screenshots](https://github.com/Sqube-Groups/sqube-agent-control/tree/v1.2.0a2#try-the-preview-with-docker)
 
 - Assign human owners and designated reviewers to registered agents. Only the designated reviewer can grant or deny an assigned request through the server.
 - Filter approvals by reviewer, change active team, and follow sign-in links to individual requests or execution records.
-- Configure SMTP and signed webhooks for one agent or all agents. Monitor delivery status and retries. See [people and notifications](website/docs/people-and-notifications.md).
-- Try a [plain MCP client](examples/python/mcp_client.py) without an agent framework. The README includes screenshots from a working demo.
+- Configure SMTP and signed webhooks for one agent or all agents. Monitor delivery status and retries. See [people and notifications](https://github.com/Sqube-Groups/sqube-agent-control/blob/v1.2.0a2/website/docs/people-and-notifications.md).
+- Try a [plain MCP client](https://github.com/Sqube-Groups/sqube-agent-control/blob/v1.2.0a2/examples/python/mcp_client.py) without an agent framework. The README includes screenshots from a working demo.
 
 ## 1.2.0a1 (source preview)
 

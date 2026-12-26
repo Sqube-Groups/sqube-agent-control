@@ -23,6 +23,7 @@ jobs:
       contents: write
     outputs:
       tag: ${{ steps.version.outputs.tag }}
+      alpha: ${{ steps.version.outputs.alpha }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -38,14 +39,16 @@ jobs:
             test "$GITHUB_REF" = refs/heads/main
             tag=$(git log -1 --format='%(trailers:key=Sqube-Release,valueonly)')
           fi
-          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(a[0-9]+)?$ ]]
+          if [[ "$tag" == *a* ]]; then echo "alpha=true" >> "$GITHUB_OUTPUT"; fi
           python3 - "${tag#v}" <<'PY'
           import json, sys, tomllib
           from pathlib import Path
           version = sys.argv[1]
           assert tomllib.loads(Path("pyproject.toml").read_text())["project"]["version"] == version
-          assert tomllib.loads(Path("rust/Cargo.toml").read_text())["package"]["version"] == version
-          assert json.loads(Path("nodejs/package.json").read_text())["version"] == version
+          if "a" not in version:
+              assert tomllib.loads(Path("rust/Cargo.toml").read_text())["package"]["version"] == version
+              assert json.loads(Path("nodejs/package.json").read_text())["version"] == version
           assert f"## {version}" in Path("CHANGELOG.md").read_text().splitlines()
           PY
           if git show-ref --verify --quiet "refs/tags/$tag"; then
@@ -75,12 +78,14 @@ jobs:
         with:
           node-version: "20"
       - name: Build npm package
+        if: needs.assert-on-main.outputs.alpha != 'true'
         working-directory: nodejs
         run: |
           npm ci
           npm run build
           npm pack --pack-destination ../dist
       - run: npm publish ./dist/*.tgz --dry-run --access public
+        if: needs.assert-on-main.outputs.alpha != 'true'
       - uses: actions/upload-artifact@v4
         with:
           name: packages
@@ -95,7 +100,7 @@ jobs:
         with:
           name: packages
           path: dist
-      - run: rm dist/*.tgz
+      - run: rm -f dist/*.tgz
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
@@ -104,7 +109,8 @@ jobs:
           skip-existing: true
 
   node:
-    needs: build
+    needs: [assert-on-main, build]
+    if: needs.assert-on-main.outputs.alpha != 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -127,6 +133,11 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@v4
+      - id: preview
+        if: needs.assert-on-main.outputs.alpha == 'true'
+        env:
+          TAG: ${{ needs.assert-on-main.outputs.tag }}
+        run: echo "image=ghcr.io/sqube-groups/sqube-agent-control:${TAG#v}" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
@@ -135,6 +146,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - id: meta
+        if: needs.assert-on-main.outputs.alpha != 'true'
         uses: docker/metadata-action@v5
         with:
           images: ghcr.io/sqube-groups/sqube-agent-control
@@ -147,7 +159,7 @@ jobs:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
-          tags: ${{ steps.meta.outputs.tags }}
+          tags: ${{ steps.preview.outputs.image || steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
 
   github:
@@ -171,5 +183,7 @@ jobs:
             print_section { print }
           ' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
           test -s "$RUNNER_TEMP/notes.md"
-          gh release create "$TAG" --verify-tag --title "Sqube Agent Control $TAG" \
+          flags=()
+          if [[ "$TAG" == *a* ]]; then flags+=(--prerelease --latest=false); fi
+          gh release create "$TAG" "${flags[@]}" --verify-tag --title "Sqube Agent Control $TAG" \
             --notes-file "$RUNNER_TEMP/notes.md" dist/*
