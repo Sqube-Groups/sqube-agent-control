@@ -307,7 +307,13 @@ def test_reviewer_membership_and_team_selection(store):
             f"/api/v1/admin/teams/{other}/members", json={"username": "owner", "role": "operator"}
         ).is_success
         assert route(c, reviewer="owner").is_success
-        store.identity.provision_sso_user("owner", None, other, "viewer")
+        store.identity.upsert_sso_provider(
+            {"provider_id": "idp", "protocol": "oidc", "display_name": "IdP"}, {}
+        )
+        store.identity.link_sso_identity("idp", "https://idp.test", "owner-1", "owner", {})
+        store.identity.provision_sso_user(
+            "idp", "https://idp.test", "owner-1", "owner", None, other, "viewer"
+        )
         login(c, "owner")
         assert c.post("/api/v1/auth/team", json={"team_id": "not-a-member"}).status_code == 403
         assert (

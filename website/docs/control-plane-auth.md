@@ -65,6 +65,19 @@ Administrators configure providers under **Administration → SSO**:
 
 SSO users are provisioned into the configured team with a default role (`viewer` by default).
 
+An account belongs to the provider's permanent user ID (`iss` and `sub`). A username or email address never selects an existing account, because people can often choose them at the provider. A login has to finish in the browser that started it. Provider URLs need `https`, except on localhost.
+
+### Link an existing account
+
+If the username is already taken, the login stops with status 409 and appears in the audit log as `auth.sso_conflict`. This also happens once to everybody who used SSO before accounts were linked by ID. First make sure outside of this login that the entry belongs to that person. Then an administrator links it, with the `issuer` and `subject` of that entry and its `resource_id` as `provider_id`:
+
+```http
+POST /api/v1/admin/sso/links
+X-Sqube-CSRF-Token: <token of the administrator's session>
+
+{"provider_id": "sq_sso_…", "issuer": "https://…", "subject": "…", "username": "ana"}
+```
+
 ## Teams
 
 Administrators can create teams and add members with passwords (local accounts) or rely on SSO provisioning.
@@ -82,7 +95,7 @@ Administrative actions (login, agent/policy/webhook/SSO changes, approvals) appe
 ## Current limitations (honest)
 
 - SAML login is not fully implemented in OSS; OIDC is the supported enterprise path.
-- SSO JWT signature is not re-validated against JWKS in v1 (token exchange trusts the IdP token endpoint).
+- SSO JWT signature is not re-validated against JWKS in v1 (token exchange trusts the IdP token endpoint over TLS). Audience, expiry and nonce are checked.
 - Single-node SQLite sessions (no distributed session store).
 - LDAP/SCIM provisioning is not included yet.
 - Dev mode (no users) allows open API access for local testing only.
