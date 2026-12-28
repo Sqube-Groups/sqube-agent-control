@@ -29,15 +29,18 @@ from sqube_agent_guard.control_plane.assignments import (
 from sqube_agent_guard.control_plane.notifications import Notifications, validate_email
 from sqube_agent_guard.control_plane.cookies import (
     SESSION_COOKIE,
+    SSO_COOKIE,
     clear_session_cookie,
+    clear_sso_cookie,
     set_session_cookie,
+    set_sso_cookie,
 )
 from sqube_agent_guard.control_plane.dashboard import PageQuery, dashboard_page
-from sqube_agent_guard.control_plane.identity import IdentityStore
+from sqube_agent_guard.control_plane.identity import IdentityStore, SsoAccountConflict
 from sqube_agent_guard.control_plane.models import AgentRegistration, PolicyRegistration
 from sqube_agent_guard.control_plane.rbac import Role, role_name
 from sqube_agent_guard.control_plane.sso_oidc import (
-    new_oidc_state,
+    PendingSsoLogins,
     oidc_authorize_url,
     oidc_exchange_code,
 )
@@ -121,6 +124,13 @@ class SsoProviderBody(BaseModel):
     config: dict[str, Any] = Field(default_factory=dict)
 
 
+class SsoLinkBody(BaseModel):
+    provider_id: str
+    issuer: str = Field(min_length=1)
+    subject: str = Field(min_length=1)
+    username: str
+
+
 class AgentPolicyBody(BaseModel):
     policy_id: str
     policy_version: str | None = None
@@ -157,7 +167,7 @@ def create_app(store: ControlPlaneStore) -> FastAPI:
             return {"mode": "disabled"}
 
     app.state.control_plane_store = store
-    app.state.oidc_states: dict[str, str] = {}
+    app.state.sso_logins = PendingSsoLogins()
 
     def _actor(principal) -> dict[str, Any]:
         return {
@@ -307,11 +317,15 @@ def create_app(store: ControlPlaneStore) -> FastAPI:
             )
         if protocol != "oidc":
             raise HTTPException(status_code=400, detail="unsupported SSO protocol")
-        state = new_oidc_state()
-        app.state.oidc_states[state] = provider_id
+        login = app.state.sso_logins.start(provider_id)
         redirect_uri = str(request.url_for("sso_callback", provider_id=provider_id))
-        url = oidc_authorize_url(provider, redirect_uri, state)
-        return RedirectResponse(url)
+        try:
+            url = oidc_authorize_url(provider, redirect_uri, login)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        redirect = RedirectResponse(url)
+        set_sso_cookie(redirect, login["browser"])
+        return redirect
 
     @app.get("/api/v1/auth/sso/{provider_id}/callback", name="sso_callback")
     def sso_callback(
@@ -325,26 +339,50 @@ def create_app(store: ControlPlaneStore) -> FastAPI:
     ) -> Response:
         if error:
             raise HTTPException(status_code=400, detail=f"SSO error: {error}")
-        if not code or not state or app.state.oidc_states.get(state) != provider_id:
+        login = app.state.sso_logins.finish(provider_id, state, request.cookies.get(SSO_COOKIE))
+        if not code or not login:
             raise HTTPException(status_code=400, detail="invalid SSO state")
-        app.state.oidc_states.pop(state, None)
         provider = identity.get_sso_provider(provider_id)
-        if not provider:
+        if not provider or not provider.get("enabled"):
             raise HTTPException(status_code=404, detail="provider not found")
         redirect_uri = str(request.url_for("sso_callback", provider_id=provider_id))
         try:
-            profile = oidc_exchange_code(provider, code, redirect_uri)
+            profile = oidc_exchange_code(provider, code, redirect_uri, login)
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         username = profile["username"]
         team_id = provider.get("team_id") or "sq_team_default"
         default_role = (provider.get("config") or {}).get("default_role", "viewer")
-        user_id = identity.provision_sso_user(
-            username, profile.get("email"), team_id, default_role
-        )
+        try:
+            user_id = identity.provision_sso_user(
+                provider_id,
+                profile["issuer"],
+                profile["subject"],
+                username,
+                profile.get("email"),
+                team_id,
+                default_role,
+            )
+        except SsoAccountConflict:
+            # Enough for an administrator to check the person and link the account.
+            identity.audit(
+                team_id,
+                None,
+                username,
+                "auth.sso_conflict",
+                "sso_provider",
+                provider_id,
+                {"issuer": profile["issuer"], "subject": profile["subject"]},
+            )
+            raise HTTPException(
+                status_code=409,
+                detail="An account with this username already exists. "
+                "Ask an administrator to link it to your SSO identity.",
+            ) from None
         session = identity.create_session(user_id, team_id)
         redirect = RedirectResponse(url="/")
         set_session_cookie(redirect, session["session_id"])
+        clear_sso_cookie(redirect)
         identity.audit(team_id, user_id, username, "auth.sso_login", "sso_provider", provider_id, {})
         return redirect
 
@@ -696,6 +734,14 @@ def create_app(store: ControlPlaneStore) -> FastAPI:
     ) -> dict[str, Any]:
         require_csrf(request, principal)
         return store.identity.upsert_sso_provider(body.model_dump(), _actor(principal))
+
+    @app.post("/api/v1/admin/sso/links")
+    def link_sso(body: SsoLinkBody, principal: RequireAdmin, request: Request) -> dict[str, Any]:
+        require_csrf(request, principal)
+        try:
+            return store.identity.link_sso_identity(**body.model_dump(), actor=_actor(principal))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/api/v1/admin/audit")
     def audit_log(principal: RequireAdmin, limit: int = 100) -> list[dict[str, Any]]:

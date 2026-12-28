@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Security
+
+- **SSO account takeover:** OIDC logins were matched to accounts by username. Somebody who could choose their username at the provider could sign in as an existing user, including the administrator. Accounts are now bound to the provider's issuer and subject. Installations without an enabled SSO provider are not affected.
+- SSO logins finish only in the browser that started them, use PKCE and a nonce, and check the audience and expiry of the ID token. Provider URLs need `https`, except on localhost.
+- **Upgrade:** people who used SSO before need to be [linked once](website/docs/control-plane-auth.md#link-an-existing-account) by an administrator. Keep a local administrator password before you upgrade. Check the audit log for unexpected `auth.sso_login` entries.
+
 ## 1.2.0a2
 
 This alpha includes the per-agent MCP gateway, bulk permissions editor and paginated dashboard from the first preview. Node.js and Rust stay at their existing versions.

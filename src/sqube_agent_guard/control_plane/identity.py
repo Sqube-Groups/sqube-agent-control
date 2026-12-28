@@ -79,6 +79,15 @@ CREATE TABLE IF NOT EXISTS sso_providers (
   updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS sso_identities (
+  provider_id TEXT NOT NULL,
+  issuer TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (provider_id, issuer, subject)
+);
+
 CREATE TABLE IF NOT EXISTS audit_log (
   audit_id INTEGER PRIMARY KEY AUTOINCREMENT,
   team_id TEXT,
@@ -109,6 +118,10 @@ CREATE TABLE IF NOT EXISTS policy_history (
   UNIQUE(policy_id, version)
 );
 """
+
+
+class SsoAccountConflict(Exception):
+    """The provider's username belongs to an account that is not linked to this SSO identity."""
 
 
 class IdentityStore:
@@ -220,20 +233,43 @@ class IdentityStore:
         rows = self._conn.execute("SELECT * FROM teams ORDER BY created_at").fetchall()
         return [dict(r) for r in rows]
 
-    def provision_sso_user(self, username: str, email: str | None, team_id: str, role: str) -> str:
-        now = _utc_now()
+    def sso_user(self, provider_id: str, issuer: str, subject: str) -> str | None:
         row = self._conn.execute(
-            "SELECT user_id FROM users WHERE username=?", (username,)
+            "SELECT user_id FROM sso_identities WHERE provider_id=? AND issuer=? AND subject=?",
+            (provider_id, issuer, subject),
         ).fetchone()
-        if row:
-            user_id = row[0]
-        else:
+        return row[0] if row else None
+
+    def provision_sso_user(
+        self,
+        provider_id: str,
+        issuer: str,
+        subject: str,
+        username: str,
+        email: str | None,
+        team_id: str,
+        role: str,
+    ) -> str:
+        """The account of a provider's subject. Names and email addresses never select an account,
+        because people can often choose them at the provider."""
+        now = _utc_now()
+        user_id = self.sso_user(provider_id, issuer, subject)
+        if not user_id:
             user_id = f"sq_user_{uuid.uuid4().hex[:12]}"
-            self._conn.execute(
-                "INSERT INTO users (user_id, username, email, display_name, password_hash, "
-                "is_platform_admin, created_at) VALUES (?,?,?,?,?,?,?)",
-                (user_id, username, email, username, None, 0, now),
-            )
+            try:
+                with self._conn:
+                    self._conn.execute(
+                        "INSERT INTO users (user_id, username, email, display_name, password_hash, "
+                        "is_platform_admin, created_at) VALUES (?,?,?,?,?,?,?)",
+                        (user_id, username, email, username, None, 0, now),
+                    )
+                    self._conn.execute(
+                        "INSERT INTO sso_identities (provider_id, issuer, subject, user_id, created_at) "
+                        "VALUES (?,?,?,?,?)",
+                        (provider_id, issuer, subject, user_id, now),
+                    )
+            except sqlite3.IntegrityError as exc:
+                raise SsoAccountConflict(username) from exc
         # The provider default applies at first sign-in. Keep administrator-assigned roles.
         self._conn.execute(
             "INSERT OR IGNORE INTO team_members (team_id, user_id, role, created_at) "
@@ -242,6 +278,37 @@ class IdentityStore:
         )
         self._conn.commit()
         return user_id
+
+    def link_sso_identity(
+        self, provider_id: str, issuer: str, subject: str, username: str, actor: dict[str, Any]
+    ) -> dict[str, Any]:
+        """An administrator confirms that this subject owns an existing account."""
+        if not self.get_sso_provider(provider_id):
+            raise ValueError("unknown SSO provider")
+        user = self._conn.execute(
+            "SELECT user_id FROM users WHERE username=?", (username,)
+        ).fetchone()
+        if not user:
+            raise ValueError("unknown user")
+        if self.sso_user(provider_id, issuer, subject):
+            raise ValueError("this SSO identity is already linked")
+        self._conn.execute(
+            "INSERT INTO sso_identities (provider_id, issuer, subject, user_id, created_at) "
+            "VALUES (?,?,?,?,?)",
+            (provider_id, issuer, subject, user[0], _utc_now()),
+        )
+        self._conn.commit()
+        link = {"provider_id": provider_id, "issuer": issuer, "subject": subject}
+        self.audit(
+            actor.get("team_id"),
+            actor.get("user_id"),
+            actor.get("username"),
+            "sso.identity_linked",
+            "user",
+            user[0],
+            {**link, "username": username},
+        )
+        return {**link, "user_id": user[0], "username": username}
 
     def add_team_member(
         self,
